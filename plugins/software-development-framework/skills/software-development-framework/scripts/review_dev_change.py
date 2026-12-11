@@ -11,7 +11,9 @@ import sys
 
 from design_intake import read_checkpoint, task_directory
 from dev_snapshot import check_snapshot
+from prepare_dev_handoff import load_handoff
 from review_design_syntax import run_reviewer, validated_verdict
+from verify_design_receipts import digest
 
 
 AGENTS = Path(__file__).resolve().parents[1] / "agents"
@@ -80,19 +82,62 @@ def validate_changes(packet):
     return problems
 
 
-def check_current_evidence(project, packet):
+def check_requirement_text(supplied, authoritative, label):
+    approved_by_id = {row["id"]: row for row in authoritative if row.get("status") == "confirmed"}
+    for requirement in supplied:
+        identifier = requirement["id"]
+        approved = approved_by_id.get(identifier)
+        if not approved or any(requirement[key] != approved[key] for key in ("source", "text")):
+            raise ValueError(f"{identifier}: review requirement differs from the {label}")
+
+
+def check_handoff_evidence(args, packet):
     acceptance = packet["acceptance"]
-    if "snapshot" in acceptance or "task" in acceptance:
-        if project is None:
-            raise ValueError("provide --project to verify the current acceptance evidence")
+    if not args.handoff:
+        if acceptance.get("handoff_sha256"):
+            raise ValueError("provide the approved handoff when reviewing a handoff acceptance run")
+        return
+    handoff, raw, approved = load_handoff(args.handoff, args.handoff_sha256, args.developer)
+    if (acceptance.get("handoff_sha256") != args.handoff_sha256
+            or acceptance.get("design_sha256") != digest(raw)
+            or (handoff.get("task") and acceptance.get("task") != handoff["task"])):
+        raise ValueError("acceptance evidence must come from this approved handoff and intake task")
+    check_requirement_text(packet["requirements"], approved["requirements"], "approved handoff")
+    for requirement in packet["requirements"]:
+        identifier = requirement["id"]
+        approved_cases = approved["coverage"][identifier]["tests"]
+        row = acceptance["requirements"][identifier]
+        cases = row.get("cases")
+        if not isinstance(cases, dict):
+            raise ValueError(f"{identifier}: invalid approved case evidence")
+        for case in approved_cases:
+            observed = cases.get(case)
+            if "tests" in row:
+                verified = isinstance(observed, dict) and observed and all(
+                    state == "passed" and row["tests"].get(selector) == "passed"
+                    for selector, state in observed.items()
+                )
+            else:
+                verified = isinstance(observed, str) and observed.strip()
+            if not verified:
+                raise ValueError(f"{identifier}: approved acceptance case is missing valid evidence: {case}")
+
+
+def check_current_evidence(args, packet):
+    acceptance = packet["acceptance"]
+    project = args.project
+    if ("snapshot" in acceptance or "task" in acceptance) and project is None:
+        raise ValueError("provide --project to verify the current acceptance evidence")
     if "snapshot" in acceptance:
         check_snapshot(project, acceptance["snapshot"])
     elif any("tests" in row for row in acceptance["requirements"].values() if isinstance(row, dict)):
         raise ValueError("rerun acceptance with --snapshot before reviewing this project")
+    check_handoff_evidence(args, packet)
     if "task" in acceptance:
         checkpoint = read_checkpoint(task_directory(project, acceptance["task"]))
         if checkpoint["revision"] != acceptance.get("intake_revision"):
             raise ValueError("requirements changed after the acceptance run")
+        check_requirement_text(packet["requirements"], checkpoint["items"], "current intake")
 
 
 def review_role(packet, profile):
@@ -107,8 +152,16 @@ def review_role(packet, profile):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", type=Path, help="workspace for checking current acceptance file hashes and requirements")
+    cli.add_argument("--handoff", type=Path, help="the same approved handoff used for acceptance")
+    cli.add_argument("--handoff-sha256", help="handoff fingerprint supplied by the coordinator")
+    cli.add_argument("--developer", help="development agent thread ID for --handoff")
     cli.add_argument("file", help="exact JSON review packet or - for standard input")
     args = cli.parse_args()
+    if args.handoff:
+        if not args.handoff_sha256 or not args.developer:
+            cli.error("--handoff requires --handoff-sha256 and --developer")
+    elif args.handoff_sha256 or args.developer:
+        cli.error("--handoff-sha256 and --developer require --handoff")
     receipt = {"verdict": "blocked", "sha256": None, "diff_sha256": None, "reviews": {}, "diagnostics": []}
     try:
         raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
@@ -120,7 +173,7 @@ def main():
             receipt["verdict"] = "fail"
             receipt["diagnostics"] = problems
         else:
-            check_current_evidence(args.project, packet)
+            check_current_evidence(args, packet)
             keys = ("requirements", "diff", "acceptance", "evidence", "design_sha256", "design_revision")
             evidence_packet = {key: packet[key] for key in keys if key in packet}
             with ThreadPoolExecutor(max_workers=len(ROLES)) as pool:
@@ -131,11 +184,11 @@ def main():
             if "fail" in results:
                 receipt["verdict"] = "fail"
             elif results == {"pass"} and all(threads) and len(set(threads)) == len(ROLES):
-                check_current_evidence(args.project, packet)
+                check_current_evidence(args, packet)
                 receipt["verdict"] = "pass"
             elif results == {"pass"}:
                 receipt["diagnostics"] = ["independent reviews must have different session IDs"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         receipt["diagnostics"] = [str(error)]
     print(json.dumps(receipt, ensure_ascii=False))
     return {"pass": 0, "fail": 1, "blocked": 2}[receipt["verdict"]]

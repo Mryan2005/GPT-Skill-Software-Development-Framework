@@ -49,7 +49,7 @@ python3 "$REPAIR_CHECKER" "$ORIGINAL_RECEIPT" "$REPAIRED_RECEIPT" \
 - 需求验收员逐项核对原句、经批准的验收用例、测试断言和实际结果，确定约束是否真正交付。
 - 源码评审员沿生产入口检查实际差异，重点验证边界、错误路径、副作用和回归。
 
-输入为 JSON。将本轮在范围内、已确认的 `requirements` 设为包含 `id`、`source`（用户原句）和 `text`（确认内容）的数组。用 `diff` 提供实际改动；验证已存在的行为时传空字符串，并在 `evidence` 附源码上下文。证据项包含 `source` 和 `text`，至少给出运行命令和可定位的结果，测试已修改时提供断言。将 `acceptance` 设为当前 `verify_dev_coverage.py` 的报告。手工验收可提供同形状的 `status` 和 `requirements`，通过的行用 `evidence` 写实际操作和观察。使用已批准设计时，提供 `design_revision` 和原始候审包的 `design_sha256`。
+输入为 JSON。将本轮在范围内、已确认的 `requirements` 设为包含 `id`、`source`（用户原句）和 `text`（确认内容）的数组。用 `diff` 提供实际改动；验证已存在的行为时传空字符串，并在 `evidence` 附源码上下文。证据项包含 `source` 和 `text`，至少给出运行命令和可定位的结果，测试已修改时提供断言。将 `acceptance` 设为当前 `verify_dev_coverage.py` 的报告。手工验收可提供同形状的 `status` 和 `requirements`，通过的行用 `evidence` 写实际操作和观察。使用封存交接包时，手工验收也要在 `cases` 中按获批用例逐项写明实际结果。使用已批准设计时，提供 `design_revision` 和原始候审包的 `design_sha256`。 使用两代理交接时，评审命令加上验收时使用的同一组 `--handoff`、`--handoff-sha256` 和 `--developer`。评审启动前会逐项比对原句、确认内容和获批的验收用例，防止沿用相同编号却改动需求，或只提交其中部分用例。
 
 只有本轮验收通过、两位评审员均独立通过，且回执对应当前差异和证据，才确认完成。无法启动评审时保留已运行的验收及未完成的评审状态。提交评审前和两位评审返回后核对本地文件指纹及最新需求修订。证据失效时重跑验收再评审。可继续处理不受影响的工作。
 

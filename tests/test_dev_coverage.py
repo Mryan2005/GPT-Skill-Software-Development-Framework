@@ -146,6 +146,77 @@ class DevCoverageTests(unittest.TestCase):
         self.assertIn("some acceptance tests", result["diagnostics"][0])
         self.assertTrue(any("omits acceptance requirement IDs: R2" in item for item in result["diagnostics"]))
 
+    def test_delivery_review_requires_authoritative_handoff_and_approved_cases(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            site = folder / "app.js"
+            site.write_text("const limit = 4;", encoding="utf-8")
+            requirement = {"id": "R1", "source": "At most four", "text": "Limit to four", "status": "confirmed"}
+            design = {"design": "Limit to four", "requirements": [requirement],
+                      "coverage": {"R1": {"tests": ["short", "overflow"]}}}
+            design_raw = json.dumps(design).encode()
+            design_sha = hashlib.sha256(design_raw).hexdigest()
+            handoff = folder / "handoff.json"
+            handoff.write_text(json.dumps({
+                "designer": "design-agent", "design_sha256": hashlib.sha256(b"Limit to four").hexdigest(),
+                "packet_sha256": design_sha, "reviewed_packet": design_raw.decode(),
+            }), encoding="utf-8")
+            handoff_sha = hashlib.sha256(handoff.read_bytes()).hexdigest()
+            packet = {
+                "diff": "+const limit = 4;",
+                "requirements": [{**requirement, "text": "Limit to five"}],
+                "evidence": [{"source": "runner", "text": "test report"}],
+                "acceptance": {
+                    "status": "passed", "test_exit_code": 0, "handoff_sha256": handoff_sha, "design_sha256": design_sha,
+                    "snapshot": {"app.js": hashlib.sha256(site.read_bytes()).hexdigest()},
+                    "requirements": {"R1": {"status": "passed", "tests": {"case": "passed"},
+                                             "cases": {"short": {"case": "passed"}}}},
+                },
+            }
+            options = ("--handoff", str(handoff), "--handoff-sha256", handoff_sha, "--developer", "dev-agent")
+
+            def review(*inputs):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPTS / "review_dev_change.py"), "--project", directory,
+                     *inputs, "-"], input=json.dumps(packet).encode(), capture_output=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                receipt = json.loads(result.stdout)
+                self.assertFalse(receipt["reviews"])
+                return receipt["diagnostics"][0]
+
+            self.assertIn("provide the approved handoff", review())
+            self.assertIn("review requirement differs from the approved handoff", review(*options))
+            packet["requirements"] = [requirement]
+            self.assertIn("approved acceptance case is missing valid evidence: overflow", review(*options))
+            packet["acceptance"]["handoff_sha256"] = "not-current"
+            self.assertIn("acceptance evidence must come from this approved handoff", review(*options))
+
+    def test_delivery_review_matches_current_intake_requirement_text(self):
+        with TemporaryDirectory() as directory:
+            env = {**os.environ, "CODEX_HOME": directory}
+            intake = [sys.executable, "-B", str(SCRIPTS / "design_intake.py"), "--project", directory]
+            task = json.loads(subprocess.check_output(intake + ["new"], env=env))["task"]
+            entry = {"source": "Keep the previous list", "text": "Preserve list on failure", "status": "confirmed"}
+            subprocess.run(
+                intake + ["update", task, "0"], input=json.dumps([entry]).encode(), env=env,
+                capture_output=True, check=True,
+            )
+            packet = {
+                "diff": "+change", "requirements": [{"id": "R001", **entry, "text": "Clear list on failure"}],
+                "evidence": [{"source": "manual", "text": "browser observation"}],
+                "acceptance": {"status": "passed", "task": task, "intake_revision": 1,
+                               "requirements": {"R001": {"status": "passed", "evidence": "manual observation"}}},
+            }
+            result = subprocess.run(
+                [sys.executable, "-B", str(SCRIPTS / "review_dev_change.py"), "--project", directory, "-"],
+                input=json.dumps(packet).encode(), env=env, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            receipt = json.loads(result.stdout)
+            self.assertFalse(receipt["reviews"])
+            self.assertIn("review requirement differs from the current intake", receipt["diagnostics"][0])
+
     def test_rejects_green_run_for_changed_source_before_calling_reviewers(self):
         with TemporaryDirectory() as directory:
             project = Path(directory)
