@@ -9,6 +9,7 @@ import re
 import sys
 
 from design_sql import check_inline_sql, validate_sql, validate_sql_like
+from design_tests import normalize_test_line, validate_test_cases
 
 
 LABEL = "_framework_syntax_label"
@@ -28,6 +29,9 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*?)\s*$")
 def normalize_line(body):
     if check_inline_sql(body):
         return "pass"
+    test_line = normalize_test_line(body)
+    if test_line is not None:
+        return test_line
     for phrase, operation in CHINESE_SEMAPHORE.items():
         if body.startswith(phrase):
             reference = body[len(phrase):].strip().removesuffix("。")
@@ -164,11 +168,13 @@ def validate_pseudocode(text):
         raise SyntaxError("empty pseudocode block")
     validate_jumps(tree)
     validate_semaphore_operations(tree)
+    return validate_test_cases(tree)
 
 
-def validate_markdown(text):
+def validate_markdown(text, *, require_tests=False):
     opener = None
     blocks = 0
+    cases = set()
     for number, line in enumerate(text.splitlines(), 1):
         fence = FENCE.match(line)
         if opener is None:
@@ -184,7 +190,10 @@ def validate_markdown(text):
             content = "\n".join(body)
             try:
                 if language == "pseudocode":
-                    validate_pseudocode(content)
+                    for name, line in validate_pseudocode(content).items():
+                        if name in cases:
+                            raise SyntaxError(f"duplicate test {name}", ("", line, 1, ""))
+                        cases.add(name)
                     blocks += 1
                 elif language in {"python", "python3", "py"}:
                     compile(content, "<source>", "exec", dont_inherit=True)
@@ -204,6 +213,8 @@ def validate_markdown(text):
         raise SyntaxError("unclosed Markdown code fence", ("", opener[2], 1, ""))
     if not blocks:
         raise SyntaxError("no pseudocode or SQL code fence found")
+    if require_tests and not cases:
+        raise SyntaxError("design needs at least one pseudocode test case")
 
 
 def main():
@@ -212,18 +223,24 @@ def main():
         "--format", choices=["markdown", "pseudocode", "python", "sql", "sql-like"], default="markdown"
     )
     parser.add_argument("--dialect", help="SQL dialect for --format sql or sql-like")
+    parser.add_argument(
+        "--require-tests", action="store_true", help="require an acceptance case in markdown or pseudocode"
+    )
     parser.add_argument("file", help="path or - for standard input")
     args = parser.parse_args()
     if args.dialect and args.format not in {"sql", "sql-like"}:
         parser.error("--dialect applies to --format sql or sql-like")
+    if args.require_tests and args.format not in {"markdown", "pseudocode"}:
+        parser.error("--require-tests applies to --format markdown or pseudocode")
     try:
         content = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
         if not content.strip():
             raise SyntaxError("empty input")
         if args.format == "markdown":
-            validate_markdown(content)
+            validate_markdown(content, require_tests=args.require_tests)
         elif args.format == "pseudocode":
-            validate_pseudocode(content)
+            if not validate_pseudocode(content) and args.require_tests:
+                raise SyntaxError("design needs at least one pseudocode test case")
         elif args.format in {"sql", "sql-like"}:
             checker = validate_sql if args.format == "sql" else validate_sql_like
             checker(content, args.dialect.lower() if args.dialect else None)

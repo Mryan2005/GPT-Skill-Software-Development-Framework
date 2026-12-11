@@ -31,6 +31,8 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 
 互斥设计支持 `P/V`、`wait/signal` 和中文信号量语句，纳入保存前语法检查。[信号量互斥与源码示例](software-development-framework/references/design-semaphore.md)
 
+详细设计的验收也用同一套伪代码编写。`test` 块描述准备、执行和断言，保存检查验证结构，开发阶段据此生成并运行目标项目的测试。[测试语法与示例](software-development-framework/references/design-acceptance.md)
+
 ## 许可
 
 本仓库以 **GNU Affero General Public License v3.0 only** 发布。SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)。

@@ -30,3 +30,5 @@ description: Guide software projects through requirements, design, implementatio
 | `/status`、`/resume` | 从仓库和当前记录重建进度，给出可继续的步骤与阻塞。读[开发与交付](references/delivery.md)。 |
 
 省略实现或发布目标时，从当前请求和已经确认的工作范围中解析。多个目标仍然合理时，确认具体目标。组合请求按授权范围衔接各阶段。
+
+详细设计的验收案例用[同一套伪代码](references/design-acceptance.md)编写。进入开发时按案例标识生成或补齐项目测试、运行并记录结果。

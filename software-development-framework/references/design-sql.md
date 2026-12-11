@@ -48,6 +48,19 @@ def remove_order_item(order_id, item_id):
         返回删除的行数。
 ```
 
+## 验收
+
+```pseudocode
+test deleting_order_cascades_to_its_items:
+    准备：
+        在隔离数据库中为订单 1 和订单 2 各创建一条明细。
+    执行：
+        SQL[postgres] DELETE FROM orders WHERE id = 1
+    验证：
+        SQL[postgres] SELECT order_id FROM order_items ORDER BY order_id
+        验证查询只返回订单 2 的明细。
+```
+
 ## 保存检查
 
 在使用 SQL 的环境中安装 Skill 随附的解析依赖。原有伪代码和 Python 骨架的检查可以独立运行。

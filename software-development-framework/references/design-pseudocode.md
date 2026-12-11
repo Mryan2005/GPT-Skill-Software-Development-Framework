@@ -111,13 +111,49 @@ class Checkout:
 
 ### 验收与测试骨架
 
-| 测试 | 预期 |
-| --- | --- |
-| 空请求 | 抛出 `InvalidRequest`，无需打开存储事务。 |
-| 库存不足 | 抛出 `OutOfStock`，库存与订单保持原状态。 |
-| 写入失败 | 抛出 `OrderWriteFailed`，此前的库存扣减被回滚。 |
-| 成功提交 | 库存只扣减一次，返回已提交订单的 ID。 |
-| 竞争最后一件 | 恰好一笔订单提交，另一笔报告库存不足，最终库存为零。 |
+验收使用[同一套测试伪代码](design-acceptance.md)。目标语言的测试方法沿用用例标识。
+
+```pseudocode
+test empty_order_does_not_open_transaction:
+    准备：
+        使用记录事务开启次数的订单存储。
+    执行：
+        提交空订单，捕获 InvalidRequest。
+    验证：
+        验证错误为 InvalidRequest，且事务开启次数为 0。
+
+test insufficient_stock_changes_nothing:
+    准备：
+        库存为 1，且订单为空。
+    执行：
+        提交购买 2 件的订单，捕获 OutOfStock。
+    验证：
+        验证错误为 OutOfStock，库存仍为 1，订单仍为空。
+
+test order_write_failure_rolls_back_stock:
+    准备：
+        库存为 1，且订单写入会抛出 OrderWriteFailed。
+    执行：
+        提交购买 1 件的订单，捕获 OrderWriteFailed。
+    验证：
+        验证错误为 OrderWriteFailed，库存仍为 1，订单为空。
+
+test success_returns_committed_order_id:
+    准备：
+        库存为 2，允许写入订单。
+    执行：
+        提交购买 1 件的订单，记录返回的 ID。
+    验证：
+        验证该 ID 能查到已提交的订单，且库存为 1。
+
+test concurrent_orders_compete_for_last_item:
+    准备：
+        库存为 1，用屏障让两个提交者都就绪。
+    执行：
+        放行两个各购买 1 件的订单，等待两个调用结束并记录结果。
+    验证：
+        验证只有一笔已提交订单，另一笔报 OutOfStock，且库存为 0。
+```
 
 ```python
 import unittest

@@ -12,9 +12,12 @@ CHECKER = (
 
 
 class DesignSyntaxTests(unittest.TestCase):
-    def check(self, content, file_format="pseudocode"):
+    def check(self, content, file_format="pseudocode", *, require_tests=False):
+        command = [sys.executable, str(CHECKER), "--format", file_format]
+        if require_tests:
+            command.append("--require-tests")
         return subprocess.run(
-            [sys.executable, str(CHECKER), "--format", file_format, "-"],
+            command + ["-"],
             input=content,
             text=True,
             capture_output=True,
@@ -119,6 +122,47 @@ class DesignSyntaxTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("-:2:", result.stderr)
                 self.assertIn("one semaphore reference", result.stderr)
+
+    def test_acceptance_cases_mix_chinese_and_python_statements(self):
+        result = self.check(
+            "test accepts_positive_value:\n"
+            "    准备：\n"
+            "        value = 2\n"
+            "    when:\n"
+            "        result = ensure(value)\n"
+            "    验证：\n"
+            "        assert result == 2\n"
+            "测试 releases_permit：\n"
+            "    执行：\n"
+            "        P(gate)\n"
+            "        V(gate)\n"
+            "    then:\n"
+            "        验证其他线程能进入临界区。\n",
+            require_tests=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rejects_incomplete_or_misplaced_acceptance_phases(self):
+        for pseudocode, message in (
+            ("test x:\n    when:\n        run()", "test phases"),
+            ("test x:\n    then:\n        assert ok\n    when:\n        run()", "test phases"),
+            ("test x:\n    when:\n        run()\n    then:\n        报告结果。", "at least one"),
+            ("def f():\n    then:\n        assert ok", "direct children"),
+            ("def f():\n    test x:\n        pass", "top level"),
+        ):
+            with self.subTest(pseudocode=pseudocode):
+                result = self.check(pseudocode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+
+    def test_gate_requires_a_case_and_reports_duplicate_document_line(self):
+        no_case = self.check("```pseudocode\n实现结账。\n```", "markdown", require_tests=True)
+        self.assertEqual(no_case.returncode, 1)
+        self.assertIn("at least one pseudocode test case", no_case.stderr)
+        case = "```pseudocode\ntest x:\n    when:\n        run()\n    then:\n        assert ok\n```\n"
+        duplicate = self.check(case * 2, "markdown", require_tests=True)
+        self.assertEqual(duplicate.returncode, 1)
+        self.assertIn("-:9: duplicate test x", duplicate.stderr)
 
     def test_sql_and_sql_like_support_crud_tables_and_cascades(self):
         result = self.check(
