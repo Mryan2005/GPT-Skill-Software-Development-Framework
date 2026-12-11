@@ -14,7 +14,7 @@ description: Guide software projects through requirements, design, implementatio
 - 状态查询、单独的恢复请求、版本查看及带有 `no-save` 的讨论保持只读。发布、部署和其他外部动作根据当前请求及项目规则确定授权范围。
 - 优先沿用项目已有的术语、记录位置和审批流程。明确的开发请求可执行其已授权范围。有明确审批门槛的项目按该门槛执行。
 - 每轮 `/wish` 与 `/design` 沿用[需求清单](references/intake.md)，在继续提问或生成前记录本轮提交的全部要求。会话恢复时读取清单。
-- 保存设计或源码骨架前，核对[需求覆盖、语法与逻辑](references/planning.md#保存前检查)。检查失败或无法执行时，在回复中展示草案和具体原因。
+- 保存设计或源码骨架前，核对[需求覆盖、语法与逻辑](references/planning.md#保存前检查)。检查失败时修正候审稿并重新检查。仅审查环境不可用时，展示已完成的检查、草稿和具体原因。
 
 ## 选择流程
 
@@ -30,6 +30,8 @@ description: Guide software projects through requirements, design, implementatio
 | `/version`、`/version plan`、`/version goal` | 查阅版本目标与交付状态，或按明确的规划指令调整版本范围。读[需求与设计](references/planning.md)。 |
 | `/release <版本>` | 核对待发布范围、证据和发布授权。按项目发布流程操作并核验结果。读[开发与交付](references/delivery.md)。 |
 | `/status`、`/resume` | 从仓库和当前记录重建进度，给出可继续的步骤与阻塞。读[开发与交付](references/delivery.md)。 |
+
+仅加载当前工作流和本次产物实际用到的语言参考。
 
 省略实现或发布目标时，从当前请求和已经确认的工作范围中解析。多个目标仍然合理时，确认具体目标。组合请求按授权范围衔接各阶段。
 
