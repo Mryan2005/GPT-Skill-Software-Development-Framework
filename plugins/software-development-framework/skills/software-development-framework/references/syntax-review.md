@@ -42,8 +42,10 @@ python3 plugins/software-development-framework/skills/software-development-frame
 
 Python 3.10 或以上可运行入口。处理 SQL 时从安装后的 Skill 目录运行 `python3 -m pip install -r scripts/requirements-sql.txt`，使用与检查器相同的 Python 环境。独立审查需要 Codex CLI，支持文件登录或已有的 `OPENAI_API_KEY`。如环境不可用，先保留草稿并使用相应修复命令，也可在[仓库 Issue 表单](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/issues/new/choose)反馈。
 
+无法启动独立审查时，可用 `review_design_logic.py --check-coverage --require-tests -` 核对详细草稿的需求链接和验收用例。结果为 `coverage-only`，只用于草稿反馈。
+
 ### 保存前核对回执
 
 在普通模式下，用项目外的临时区准备候审包和 JSON 回执，并从同一候审副本执行检查。写入项目之前，运行 `verify_design_receipts.py <候审包> <逻辑回执> <语法回执> --project <项目根目录> --task <任务UUID> --format markdown --require-tests --require-behavior -`，将待保存 Markdown 的确切字节传给 stdin。工具同时读取最新版的引导记录，拒绝已修改的条目。完整交付也会拒绝缺失条目。没有行为或验收的概念草案使用与语法检查相同的参数。提前保存独立小节时使用 `--scope section`，以当前记录核对该小节引用的需求。退出码为 0 才允许落盘。保存后回读核对同一份内容。
 
-项目有独立 Python、SQL 或其他支持的源码骨架时，可在逻辑候审包内用 `artifacts` 对象映射原型标识到源码全文。骨架接受对应格式的语法审查，用同一验证命令加 `--artifact <原型标识>`，并传入对应的 `--format` 与适用的 `--dialect` 检查其回执和字节。使用项目原生工具的其他源语言同时核对检查命令、结果与候审骨架指纹。带 `no-save` 时在回复中交付结果，跳过保存步骤。
+项目有独立 Python、SQL 或其他支持的源码骨架时，可在逻辑候审包内用 `artifacts` 对象映射原型标识到源码全文。骨架接受对应格式的语法审查，用同一验证命令加 `--artifact <原型标识>`，并传入对应的 `--format` 与适用的 `--dialect` 检查。独立 Python 和 SQL 文件的语法回执使用该语言参数，沿用详细设计的逻辑回执其回执和字节。使用项目原生工具的其他源语言同时核对检查命令、结果与候审骨架指纹。带 `no-save` 时在回复中交付结果，跳过保存步骤。

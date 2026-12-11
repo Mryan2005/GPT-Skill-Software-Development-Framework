@@ -14,13 +14,17 @@ SCRIPTS = (
 
 
 class DevCoverageTests(unittest.TestCase):
-    def run_acceptance(self, cases, mapping, *requirement_ids, exit_code=0, intake_entries=None):
+    def run_acceptance(self, cases, mapping, *requirement_ids, exit_code=0, intake_entries=None, design=None):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             env = {**os.environ, "CODEX_HOME": directory}
             path = folder / "map.json"
-            path.write_text(json.dumps(mapping), encoding="utf-8")
+            path.write_text(mapping if isinstance(mapping, str) else json.dumps(mapping), encoding="utf-8")
             scope = [argument for identifier in requirement_ids for argument in ("--requirement", identifier)]
+            if design:
+                design_path = folder / "design.json"
+                design_path.write_text(json.dumps(design), encoding="utf-8")
+                scope += ["--design", str(design_path)]
             if intake_entries:
                 intake = [sys.executable, "-B", str(SCRIPTS / "design_intake.py"), "--project", directory]
                 initial = subprocess.check_output(intake + ["new"], env=env)
@@ -60,6 +64,67 @@ class DevCoverageTests(unittest.TestCase):
         self.assertEqual(receipt["requirements"]["B"]["status"], "failed")
         self.assertEqual(receipt["requirements"]["C"]["tests"]["absent"], "missing")
         self.assertEqual(receipt["requirements"]["D"]["status"], "failed")
+
+    def test_disabled_gtest_entry_is_not_a_pass(self):
+        cases = '<testcase classname="Orders" name="Disabled" status="notrun" result="suppressed"/>'
+        code, receipt = self.run_acceptance(cases, {"R1": ["Orders#Disabled"]}, "R1")
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["requirements"]["R1"]["tests"], {"Orders#Disabled": "skipped"})
+
+    def test_ignores_neither_duplicate_scope_keys_nor_unmapped_failures(self):
+        failure = '<testcase name="valid"/><testcase name="other"><failure/></testcase>'
+        code, receipt = self.run_acceptance(failure, {"R1": ["valid"]}, "R1")
+        self.assertEqual(code, 1)
+        self.assertIn("failed tests", receipt["diagnostic"])
+        code, receipt = self.run_acceptance(failure, '{"R1":["missing"],"R1":["valid"]}', "R1")
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate key", receipt["diagnostic"])
+
+    def test_checks_all_approved_case_ids(self):
+        cases = '<testcase name="success"/><testcase name="rollback"/>'
+        design = {"coverage": {"R1": {"tests": ["case_success", "case_rollback"]}}}
+        mapping = {"R1": {"case_success": ["success"]}}
+        code, receipt = self.run_acceptance(cases, mapping, "R1", design=design)
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["requirements"]["R1"]["cases"]["case_rollback"], {})
+        mapping["R1"]["case_rollback"] = ["rollback"]
+        code, receipt = self.run_acceptance(cases, mapping, "R1", design=design)
+        self.assertEqual(code, 0)
+        self.assertTrue(receipt["design_sha256"])
+        code, receipt = self.run_acceptance(cases, mapping, "R1", design={"coverage": {"R1": None}})
+        self.assertEqual(code, 1)
+        self.assertIn("invalid approved design coverage", receipt["diagnostic"])
+
+    def test_rejects_approved_design_against_a_changed_requirement(self):
+        entry = {"source": "30 minutes", "text": "Expire after 30 minutes", "status": "confirmed"}
+        old = {**entry, "id": "R001", "source": "15 minutes", "text": "Expire after 15 minutes"}
+        design = {"requirements": [old], "coverage": {"R001": {"tests": ["after15"]}}}
+        code, receipt = self.run_acceptance(
+            '<testcase name="old_case"/>', {"R001":{"after15":["old_case"]}},
+            intake_entries=[entry], design=design,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("differs from the current checkpoint", receipt["diagnostic"])
+        self.assertIsNone(receipt["test_exit_code"])
+
+    def test_independent_review_rejects_inconsistent_receipt_without_starting_reviewers(self):
+        packet = {
+            "diff": "+change",
+            "requirements": [{"id": "R1", "source":"same", "text":"same"}],
+            "evidence": [{"source":"pytest", "text":"selector failed"}],
+            "acceptance": {"status":"passed", "test_exit_code":0,
+                           "requirements":{"R1":{"status":"passed","tests":{"case":"failed"}},
+                                           "R2":{"status":"passed","tests":{"case2":"passed"}}}},
+        }
+        process = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "review_dev_change.py"), "-"],
+            input=json.dumps(packet).encode(), capture_output=True,
+        )
+        self.assertEqual(process.returncode, 1)
+        result = json.loads(process.stdout)
+        self.assertFalse(result["reviews"])
+        self.assertIn("some acceptance tests", result["diagnostics"][0])
+        self.assertTrue(any("omits acceptance requirement IDs: R2" in item for item in result["diagnostics"]))
 
     def test_uses_intake_for_scope_and_honors_test_process_exit(self):
         entries = [

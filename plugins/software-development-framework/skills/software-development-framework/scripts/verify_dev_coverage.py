@@ -2,6 +2,7 @@
 """Run the project's acceptance tests and check each in-scope requirement."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from design_intake import read_checkpoint, task_directory
+from verify_design_receipts import validate_checkpoint
 
 
 def requirement_scope(intake, requested, mapping):
@@ -36,23 +38,85 @@ def validate_mapping(mapping, scope):
         raise ValueError("selectors mapped outside this verification scope: " + ", ".join(sorted(surplus)))
 
 
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key in acceptance input: {key}")
+        result[key] = value
+    return result
+
+
+def validate_approved_requirements(approved, intake, scope):
+    if not isinstance(approved, dict) or not isinstance(approved.get("requirements"), list):
+        raise ValueError("approved design needs its reviewed requirements")
+    confirmed = {identifier for identifier, status in scope.items() if status == "confirmed"}
+    if any(not isinstance(item, dict) for item in approved["requirements"]):
+        raise ValueError("invalid approved requirements")
+    expected = [item for item in intake["items"] if item["id"] in confirmed]
+    reviewed = [item for item in approved["requirements"] if item.get("id") in confirmed]
+    if len({item["id"] for item in reviewed}) != len(reviewed):
+        raise ValueError("duplicate requirement in approved design")
+    validate_checkpoint({"requirements": reviewed}, {"items": expected}, complete=True)
+
+
+def expand_approved_cases(mapping, scope, approved):
+    coverage = approved.get("coverage") if isinstance(approved, dict) else None
+    if not isinstance(coverage, dict):
+        raise ValueError("approved design must contain a coverage map")
+    result = {}
+    for identifier in mapping.keys() - scope.keys():
+        raise ValueError(f"selectors mapped outside this verification scope: {identifier}")
+    for identifier, status in scope.items():
+        if status != "confirmed":
+            continue
+        links = coverage.get(identifier, {})
+        if not isinstance(links, dict):
+            raise ValueError(f"{identifier}: invalid approved design coverage")
+        cases = links.get("tests", [])
+        if not isinstance(cases, list) or any(not isinstance(case, str) or not case for case in cases):
+            raise ValueError(f"{identifier}: invalid approved design cases")
+        linked = mapping.get(identifier, {})
+        if not isinstance(linked, dict):
+            raise ValueError(f"{identifier}: map design case IDs to test selectors")
+        for case, selectors in linked.items():
+            if not case.strip() or not isinstance(selectors, list) or any(
+                not isinstance(selector, str) or not selector.strip() for selector in selectors
+            ):
+                raise ValueError(f"{identifier}: invalid test selectors for {case}")
+        result[identifier] = {case: linked.get(case, []) for case in dict.fromkeys([*cases, *linked])}
+        if not cases:
+            result[identifier]["<missing approved acceptance case>"] = []
+    return result
+
+
 def read_results(path):
     root = ElementTree.parse(path).getroot()
     if root.tag.rsplit("}", 1)[-1] not in {"testsuites", "testsuite"}:
         raise ValueError("expected a JUnit testsuite or testsuites report")
     results = {}
+    suite_failed = False
     for testcase in root.iter():
         if testcase.tag.rsplit("}", 1)[-1] != "testcase" or not testcase.get("name"):
+            if testcase.tag.rsplit("}", 1)[-1] in {"testsuite", "testsuites"}:
+                suite_failed |= any(int(testcase.get(count, "0")) > 0 for count in ("failures", "errors"))
             continue
         namespace = testcase.get("classname")
         key = f"{namespace}#{testcase.get('name')}" if namespace else testcase.get("name")
         children = {child.tag.rsplit("}", 1)[-1] for child in testcase}
-        status = "failed" if {"failure", "error"} & children else "skipped" if "skipped" in children else "passed"
+        if {"failure", "error"} & children:
+            status = "failed"
+            suite_failed = True
+        elif ("skipped" in children or testcase.get("status") in {"notrun", "skipped", "disabled"}
+              or testcase.get("result") in {"suppressed", "skipped"}):
+            status = "skipped"
+        else:
+            status = "passed"
         results[key] = status if key not in results else "ambiguous"
-    return results
+    return results, suite_failed
 
 
-def acceptance_results(mapping, scope, results):
+def acceptance_results(mapping, scope, results, approved_cases=None):
     rows = {}
     for identifier, state in scope.items():
         tests = {selector: results.get(selector, "missing") for selector in mapping.get(identifier, [])}
@@ -60,11 +124,18 @@ def acceptance_results(mapping, scope, results):
             verdict = state
         elif "failed" in tests.values():
             verdict = "failed"
-        elif tests and set(tests.values()) == {"passed"}:
+        elif tests and set(tests.values()) == {"passed"} and (
+            approved_cases is None or all(approved_cases.get(identifier, {}).values())
+        ):
             verdict = "passed"
         else:
             verdict = "unverified"
         rows[identifier] = {"status": verdict, "tests": tests}
+        if approved_cases is not None:
+            rows[identifier]["cases"] = {
+                case: {selector: tests[selector] for selector in selectors}
+                for case, selectors in approved_cases.get(identifier, {}).items()
+            }
     return rows
 
 
@@ -72,6 +143,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", type=Path, required=True)
     cli.add_argument("--map", type=Path, required=True, help="JSON map from requirement IDs to JUnit selectors")
+    cli.add_argument("--design", type=Path, help="approved design review packet with the original coverage map")
     cli.add_argument("--task", help="existing Framework intake task UUID")
     cli.add_argument("--requirement", action="append", default=[], help="limit this check to a specific requirement ID")
     cli.add_argument("command", nargs=argparse.REMAINDER, help="test command after --, with {junit} for the report path")
@@ -83,7 +155,7 @@ def main():
         cli.error("provide --task or the known --requirement IDs separately from the test map")
     receipt = {"status": "incomplete", "test_exit_code": None, "requirements": {}}
     try:
-        mapping = json.loads(args.map.read_text(encoding="utf-8-sig"))
+        mapping = json.loads(args.map.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
         if not isinstance(mapping, dict):
             raise ValueError("expected a JSON acceptance map")
         location = task_directory(args.project, args.task) if args.task else None
@@ -92,7 +164,20 @@ def main():
             receipt["task"] = intake["task"]
             receipt["intake_revision"] = intake["revision"]
         scope = requirement_scope(intake, set(args.requirement), mapping)
+        approved_cases = None
+        if args.design:
+            design = args.design.read_bytes()
+            approved = json.loads(design.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+            if intake:
+                validate_approved_requirements(approved, intake, scope)
+            approved_cases = expand_approved_cases(mapping, scope, approved)
+            mapping = {
+                identifier: list(dict.fromkeys(selector for tests in cases.values() for selector in tests))
+                for identifier, cases in approved_cases.items()
+            }
+            receipt["design_sha256"] = hashlib.sha256(design).hexdigest()
         validate_mapping(mapping, scope)
+        receipt["scope"] = list(scope)
         if not scope:
             raise ValueError("empty verification scope")
         with TemporaryDirectory(prefix="framework-acceptance-") as scratch:
@@ -101,11 +186,11 @@ def main():
             process = subprocess.run(invoked, cwd=args.project, stdout=sys.stderr, check=False)
             receipt["test_exit_code"] = process.returncode
             if report.is_file():
-                results = read_results(report)
+                results, suite_failed = read_results(report)
             else:
-                results = {}
+                results, suite_failed = {}, False
                 receipt["diagnostic"] = "test command did not produce a JUnit report"
-        rows = acceptance_results(mapping, scope, results)
+        rows = acceptance_results(mapping, scope, results, approved_cases)
         receipt["requirements"] = rows
         counts = {status: sum(row["status"] == status for row in rows.values())
                   for status in ("passed", "failed", "unverified", "pending", "deferred", "excluded")}
@@ -113,6 +198,8 @@ def main():
         receipt["passed"] = counts["passed"]
         if location and read_checkpoint(location) != intake:
             receipt["diagnostic"] = "requirements changed while tests ran; rerun against the current revision"
+        elif suite_failed:
+            receipt["diagnostic"] = "the report contains failed tests or errors"
         elif counts["passed"] and receipt["confirmed"] == counts["passed"] and not counts["pending"] and not process.returncode:
             receipt["status"] = "passed"
     except (OSError, ValueError, ElementTree.ParseError) as error:

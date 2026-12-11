@@ -110,6 +110,7 @@ def validate_candidate(candidate, *, require_tests=False):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--check-coverage", action="store_true", help="check requirement links without starting the reviewer")
     cli.add_argument("--require-tests", action="store_true", help="require a pseudocode case for every confirmed requirement")
     cli.add_argument("file", help="JSON review packet or - for standard input")
     args = cli.parse_args()
@@ -123,6 +124,8 @@ def main():
         if errors:
             receipt["verdict"] = "fail"
             receipt["diagnostics"] = [{"line": 0, "message": error} for error in errors]
+        elif args.check_coverage:
+            receipt["verdict"] = "coverage-only"
         else:
             receipt["review_thread"], result = run_reviewer(candidate, profile=PROFILE)
             receipt["verdict"] = validated_verdict(result)
@@ -133,7 +136,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         receipt["diagnostics"] = [{"line": 0, "message": str(error)}]
     print(json.dumps(receipt, ensure_ascii=False))
-    return {"pass": 0, "fail": 1, "blocked": 2}[receipt["verdict"]]
+    return {"pass": 0, "coverage-only": 0, "fail": 1, "blocked": 2}[receipt["verdict"]]
 
 
 if __name__ == "__main__":
