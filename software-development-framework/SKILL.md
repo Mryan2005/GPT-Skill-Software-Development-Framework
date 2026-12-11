@@ -19,9 +19,9 @@ description: Guide software projects through requirements, design, implementatio
 | 意图或入口 | 交付 |
 | --- | --- |
 | `/init` | 查找项目指令、运行和检验入口、需求位置及发布规则。只补齐当前工作确实缺少的协作资料。 |
-| `/wish`、`/design`、`/design review` | 澄清目标，制定或评审方案，给出可核验的验收条件。读[需求与设计](references/planning.md)。 |
+| `/wish`、`/design`、`/design review` | 澄清目标，制定或评审方案。详细设计同时生成设计伪代码和目标语言源码骨架。读[需求与设计](references/planning.md)。 |
 | `/approve <需求或设计>` | 按项目约定记录用户明确批准的范围及唯一可定位的修订。批准范围存在歧义时先确认。 |
-| `/dev <范围>` 或明确的开发请求 | 实现或修复指定内容，通过实际入口验收。读[开发与交付](references/delivery.md)。 |
+| `/dev <范围>` 或明确的开发请求 | 按指定设计修订和小节实现或修复，通过实际入口验收。读[开发与交付](references/delivery.md)。 |
 | `/preview <功能>` | 用现有实现展示指定路径，报告运行条件、观察结果和限制。只读场景选择无写入的展示方式。 |
 | `/version`、`/version plan`、`/version goal` | 查阅版本目标与交付状态，或按明确的规划指令调整版本范围。读[需求与设计](references/planning.md)。 |
 | `/release <版本>` | 核对待发布范围、证据和发布授权。按项目发布流程操作并核验结果。读[开发与交付](references/delivery.md)。 |
