@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Framework pseudocode and Python source without executing either."""
+"""Check Framework pseudocode, Python source, and SQL without executing them."""
 
 import argparse
 import ast
@@ -7,6 +7,8 @@ import keyword
 from pathlib import Path
 import re
 import sys
+
+from design_sql import check_inline_sql, validate_sql, validate_sql_like
 
 
 LABEL = "_framework_syntax_label"
@@ -22,6 +24,8 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*?)\s*$")
 
 
 def normalize_line(body):
+    if check_inline_sql(body):
+        return "pass"
     if body.startswith(("引入", "从")):
         explicit = re.fullmatch(r"从\s+([.\w]+)\s+引入\s+(.+)", body)
         shorthand = re.fullmatch(r"引入\s+(.+)", body)
@@ -130,7 +134,7 @@ def validate_pseudocode(text):
             body = line.strip()
             normalized.append(prefix + normalize_line(body) if body else "")
         except SyntaxError as error:
-            raise SyntaxError(str(error), ("", line_number, 1, line)) from error
+            raise SyntaxError(error.msg, ("", line_number, 1, line)) from error
     code = "\n".join(normalized)
     tree = ast.parse(code)
     compile(tree, "<pseudocode>", "exec", dont_inherit=True)
@@ -148,11 +152,12 @@ def validate_markdown(text):
             if fence:
                 delimiter, info = fence.groups()
                 info_words = info.split()
-                opener = delimiter, info_words[0].lower() if info_words else "", number
+                opener = delimiter, info_words, number
                 body = []
         elif (fence and fence[1][0] == opener[0][0]
               and len(fence[1]) >= len(opener[0]) and not fence[2].strip()):
-            _, language, start = opener
+            _, info_words, start = opener
+            language = info_words[0].lower() if info_words else ""
             content = "\n".join(body)
             try:
                 if language == "pseudocode":
@@ -160,6 +165,13 @@ def validate_markdown(text):
                     blocks += 1
                 elif language in {"python", "python3", "py"}:
                     compile(content, "<source>", "exec", dont_inherit=True)
+                elif language in {"sql", "sql-like"}:
+                    if len(info_words) > 2:
+                        raise SyntaxError("expected at most one SQL dialect in the code fence")
+                    dialect = info_words[1].lower() if len(info_words) == 2 else None
+                    checker = validate_sql if language == "sql" else validate_sql_like
+                    checker(content, dialect)
+                    blocks += 1
             except SyntaxError as error:
                 raise SyntaxError(error.msg, ("", start + (error.lineno or 1), 1, "")) from error
             opener = None
@@ -168,14 +180,19 @@ def validate_markdown(text):
     if opener:
         raise SyntaxError("unclosed Markdown code fence", ("", opener[2], 1, ""))
     if not blocks:
-        raise SyntaxError("no pseudocode code fence found")
+        raise SyntaxError("no pseudocode or SQL code fence found")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--format", choices=["markdown", "pseudocode", "python"], default="markdown")
+    parser.add_argument(
+        "--format", choices=["markdown", "pseudocode", "python", "sql", "sql-like"], default="markdown"
+    )
+    parser.add_argument("--dialect", help="SQL dialect for --format sql or sql-like")
     parser.add_argument("file", help="path or - for standard input")
     args = parser.parse_args()
+    if args.dialect and args.format not in {"sql", "sql-like"}:
+        parser.error("--dialect applies to --format sql or sql-like")
     try:
         content = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
         if not content.strip():
@@ -184,6 +201,9 @@ def main():
             validate_markdown(content)
         elif args.format == "pseudocode":
             validate_pseudocode(content)
+        elif args.format in {"sql", "sql-like"}:
+            checker = validate_sql if args.format == "sql" else validate_sql_like
+            checker(content, args.dialect.lower() if args.dialect else None)
         else:
             compile(content, args.file, "exec", dont_inherit=True)
     except SyntaxError as error:

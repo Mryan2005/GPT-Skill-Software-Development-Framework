@@ -27,6 +27,8 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 
 保存前，伪代码和源码骨架均须通过语法合规检查。可用 `python3 software-development-framework/scripts/check_design_syntax.py <设计文件.md>` 检查设计中的伪代码和 Python 骨架。[保存前检查流程](software-development-framework/references/planning.md#保存前语法合规检查)
 
+数据库设计也可写原生 SQL 或中文类 SQL，包括建表、增删改查、外键和级联。SQL 解析加入同一保存检查，所需依赖和示例见[SQL 与中文类 SQL](software-development-framework/references/design-sql.md)。
+
 ## 许可
 
 本仓库以 **GNU Affero General Public License v3.0 only** 发布。SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)。

@@ -1,4 +1,5 @@
 import subprocess
+import sqlite3
 import sys
 from pathlib import Path
 import unittest
@@ -93,6 +94,69 @@ class DesignSyntaxTests(unittest.TestCase):
     def test_source_check_does_not_execute_code(self):
         result = self.check("raise RuntimeError('never execute this')", "python")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_sql_and_sql_like_support_crud_tables_and_cascades(self):
+        result = self.check(
+            "```sql postgres\n"
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY);\n"
+            "CREATE TABLE line_items (id INTEGER, order_id INTEGER REFERENCES orders(id) "
+            "ON DELETE CASCADE ON UPDATE CASCADE);\n"
+            "SELECT * FROM orders;\n```\n"
+            "```sql-like postgres\n"
+            "建表 line_items (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL)\n"
+            "为 line_items 添加外键 (order_id) 引用 orders (id) 删除时 级联 更新时 限制\n"
+            "向 line_items 插入 (id、order_id) 值 (1, :order_id)\n"
+            "从 line_items 查询 id 条件 order_id = :order_id\n"
+            "更新 line_items 设置 note = '保留 条件 原文' 条件 id = 1\n"
+            "删除 line_items 条件 id = 1\n```\n",
+            "markdown",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_inline_database_statements_are_checked(self):
+        result = self.check(
+            "def find():\n"
+            "    SQL[postgres] SELECT id FROM orders\n"
+            "    类SQL[postgres] 更新 orders 设置 status = 'paid' 条件 id = :order_id\n"
+            "    SQL[postgres] SELECT id FROM\n"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("-:4:", result.stderr)
+
+    def test_rejects_bad_dialect_collapsed_statements_and_cascade_typo(self):
+        for content, message in (
+            ("```sql imaginary\nSELECT 1\n```", "dialect"),
+            ("```sql-like postgres\n删除 orders 条件 id = 1; SELECT 1\n```", "exactly one"),
+            ("```sql-like postgres\n为 child 添加外键 (a) 引用 parent (id) 删除时 自动\n```",
+             "删除时"),
+            ("```sql sqlite\nCREATE TABLE child (a INT REFERENCES parent(id) ON DELETE CASCDEE);\n```",
+             "-:2:"),
+            ("```sql-like sqlite\n为 child 添加外键 (a) 引用 parent (id) 删除时 级联\n```",
+             "CREATE TABLE"),
+            ("```sql-like postgres\n删除 orders\n```", "SQL-like"),
+            ("```sql postgres\nUPDATE orders SET\n```", "SET assignments"),
+            ("```sql sqlite\nINSERT INTO orders\n```", "requires values"),
+        ):
+            with self.subTest(content=content):
+                result = self.check(content, "markdown")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_sql_validation_does_not_apply_cascade_to_existing_database(self):
+        sql = "DELETE FROM orders WHERE id = 1;"
+        with sqlite3.connect(":memory:") as database:
+            database.executescript(
+                "PRAGMA foreign_keys = ON;"
+                "CREATE TABLE orders (id INTEGER PRIMARY KEY);"
+                "CREATE TABLE line_items (order_id INT REFERENCES orders(id) ON DELETE CASCADE);"
+                "INSERT INTO orders VALUES (1);"
+                "INSERT INTO line_items VALUES (1);"
+            )
+            result = self.check(sql, "sql")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(database.execute("SELECT * FROM line_items").fetchall(), [(1,)])
+            database.execute(sql)
+            self.assertEqual(database.execute("SELECT * FROM line_items").fetchall(), [])
 
 
 if __name__ == "__main__":
