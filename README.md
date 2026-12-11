@@ -8,6 +8,7 @@
 | --- | --- |
 | [Wiki 首页](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki) | Framework 概览和文档目录。 |
 | [快速开始](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Getting-Started) | 安装两个 Skill，从 `/wish`、`/design` 到 `/dev`。 |
+| [使用示例](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Examples) | 常用命令、界面与验收配对示例、Agent 规则示例。 |
 | [设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) | 自然语言伪代码、中文 HTML、SQL、信号量和测试用例。 |
 | [独立审查与 Agent 规则](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Review-and-Agent-Rules) | 保存前的语法审查、会话隔离和项目规则配置。 |
 
@@ -35,36 +36,13 @@ cd GPT-Skill-Software-Development-Framework
 cp -R software-development-framework agent-rules /path/to/project/.agents/skills/
 ```
 
-在项目中打开 Codex，显式调用 `$software-development-framework` 即可使用。下列斜杠写法是 Skill 识别的提示词，和自然语言可以配合使用。
+在项目中打开 Codex，调用 `$software-development-framework` 进入开发工作流。常用命令、界面与验收配对示例可在 [Wiki 使用示例](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Examples) 中查看。
 
-| 示例 | 结果 |
-| --- | --- |
-| `$software-development-framework /wish no-save 我希望报表能按时区筛选` | 以只读方式澄清场景与验收，需求足够明确时在回复中给出伪代码和源码骨架草案。 |
-| `$software-development-framework /wish no-save 我想在订单列表加个筛选栏` | 用 HTML 风格的低代码语句起草界面，标明控件、布局及已确认的操作。 |
-| `$software-development-framework /design no-save 细化订单提交的事务与错误路径` | 在回复中展示设计伪代码、目标语言源码骨架和验收案例。 |
-| `$software-development-framework /design review 检查报表接口方案` | 核对接口、兼容性及验证路径。 |
-| `$software-development-framework /design 细化订单筛选界面和提交行为` | 给出界面语句、相对或绝对布局、事件引用和交互验收。 |
-| `$software-development-framework /dev 实现并验证已确认的时区筛选需求` | 在指定范围内完成开发和验收。 |
-| `$software-development-framework /resume` | 核对当前进度、证据和续接位置。 |
-| `$software-development-framework /release v1.2.0` | 按项目的发布流程处理指定版本并验证结果。 |
-
-详细设计中的伪代码采用 Python 风格，允许直接写「引入 Protocol」或「如果库存不足，抛出 OutOfStock」。源码骨架采用目标项目的语言，并在项目指定的原型目录中供评审。[语法与配对示例](software-development-framework/references/design-pseudocode.md)
-
-自然语言句子也可以夹写代码，例如用反引号标出 `stock < qty` 和 `raise OutOfStock`，把两段代码连成一条条件语句。保存前会检查反引号里的代码语法。
-
-界面设计可混用 HTML 和中文语句，例如 `<表单 关联的函数="filter_orders" 传输到的位置="/orders" 位于相对x为1px，相对y为1px地方>`。布局按 CSS 映射，事件通过名称引用已有的行为伪代码。[界面语句与示例](software-development-framework/references/design-ui.md)
-
-保存前，伪代码和源码骨架均须通过独立语法审查。审查 Agent 在全新会话中运行，由程序把通过结果绑定到候审内容的指纹。[Agent 配置与运行方式](software-development-framework/references/syntax-review.md)
-
-数据库设计也可写原生 SQL 或中文类 SQL，包括建表、增删改查、外键和级联。SQL 解析加入同一保存检查，所需依赖和示例见[SQL 与中文类 SQL](software-development-framework/references/design-sql.md)。
-
-互斥设计支持 `P/V`、`wait/signal` 和中文信号量语句，纳入保存前语法检查。[信号量互斥与源码示例](software-development-framework/references/design-semaphore.md)
-
-详细设计的验收也用同一套伪代码编写。`test` 块描述准备、执行和断言，保存检查验证结构，开发阶段据此生成并运行目标项目的测试。[测试语法与示例](software-development-framework/references/design-acceptance.md)
+详细设计可使用自然语言夹写代码、HTML 风格的界面语句、SQL、信号量与测试验收语句。伪代码和源码骨架保存前须通过独立语法审查。[设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) · [独立语法审查](software-development-framework/references/syntax-review.md)
 
 ## 给项目里的 Agent 立规矩
 
-用 `$agent-rules` 制定、更新或审查共享规则。项目通用规则写入生效的 `AGENTS.md`，目录或角色专属规则放到对应位置。例如 `$agent-rules 给所有项目 Agent 加一条规则，修改 API 路由后必须运行 API 测试并记录结果`。独立语法审查继续使用专属配置和隔离会话。[Agent 规则 Skill](agent-rules/SKILL.md)
+用 `$agent-rules` 制定、更新或审查共享规则。项目通用规则写入生效的 `AGENTS.md`，目录或角色专属规则放到对应位置。独立语法审查继续使用专属配置和隔离会话。[Agent 规则 Skill](agent-rules/SKILL.md)
 
 ## Wiki 文档
 
