@@ -164,6 +164,48 @@ class DesignSyntaxTests(unittest.TestCase):
         self.assertEqual(duplicate.returncode, 1)
         self.assertIn("-:9: duplicate test x", duplicate.stderr)
 
+    def test_prose_can_contain_checked_expressions_and_simple_code(self):
+        result = self.check(
+            "def reserve(stock, qty):\n"
+            "    如果 `stock < qty` 嘅話：\n"
+            "        就 `raise OutOfStock`。\n"
+            "    把 `stock - qty` 記做 `remaining`。\n"
+            "    return `remaining`\n"
+            "test stock_is_preserved:\n"
+            "    执行：\n"
+            "        呼叫 `reserve(1, 2)`，記低拋出嘅錯誤。\n"
+            "    验证：\n"
+            "        验证 `error_type is OutOfStock`。\n",
+            require_tests=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_malformed_inline_code_blocks_design_save(self):
+        for line, error in (
+            ("如果 `stock <` 嘅話：", "invalid inline code"),
+            ("如果 `stock = 2` 嘅話：", "invalid inline code"),
+            ("执行 `raise` 和 `count +`。", "invalid inline code"),
+            ("用 `x = 1; y = 2` 初始化值。", "one expression or simple statement"),
+            ("等到 `gate.acquire() 再继续。", "unclosed inline code"),
+            ("检查 ``。", "empty inline code"),
+        ):
+            with self.subTest(line=line):
+                result = self.check(f"```pseudocode\ndef f():\n    {line}\n```\n", "markdown")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.startswith("-:3: "), result.stderr)
+                self.assertIn(error, result.stderr)
+
+    def test_backticks_in_python_strings_and_comments_are_preserved(self):
+        result = self.check("message = 'a literal ` without a pair'\n# use ` in docs\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_embedded_sql_uses_the_sql_gate(self):
+        valid = self.check("執行 `SQL[postgres] SELECT id FROM orders`。")
+        invalid = self.check("執行 `SQL[postgres] SELECT id FROM`。")
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(invalid.returncode, 1)
+        self.assertIn("invalid inline code", invalid.stderr)
+
     def test_sql_and_sql_like_support_crud_tables_and_cascades(self):
         result = self.check(
             "```sql postgres\n"

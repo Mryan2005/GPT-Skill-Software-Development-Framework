@@ -15,6 +15,26 @@
 
 共享状态的互斥可以用 `P(sem)`、`V(sem)`，或等价的 `wait(sem)`、`signal(sem)`。中文语句可写「等待信号量 sem」和「释放信号量 sem」。[信号量互斥与源码示例](design-semaphore.md)
 
+## 在自然语言中夹写代码
+
+像口语里夹英文一样，一句自然语言里可以直接放入变量、表达式、调用或一条完整的简单语句。用单个反引号标出实际代码，其余文字写清业务动作。自然语言和独立代码语句可以交替出现。这里借鉴的是口语表达方式，仍用本 Framework 的 Python 风格缩进。[表达方式参考](https://github.com/StepfenShawn/Cantonese)
+
+```pseudocode
+def reserve(stock, qty):
+    如果 `stock < qty` 嘅話：
+        就 `raise OutOfStock`。
+    把 `stock - qty` 記做 `remaining`。
+    return `remaining`
+
+test insufficient_stock:
+    执行：
+        呼叫 `reserve(1, 2)`，記低拋出嘅錯誤。
+    验证：
+        验证 `error_type is OutOfStock`。
+```
+
+保存前单独检查反引号里的代码。条件块标题和「验证」断言中的代码必须是表达式。其他自然语言行可以嵌入表达式、单条简单 Python 风格语句，或用 `SQL[方言]`、`类SQL[方言]` 标记的数据库语句。多行代码继续用缩进或对应的 SQL 围栏。AI 生成源码时结合片段和句子理解行为，设计评审核对句子的含义。
+
 ## 引入名称
 
 | 写法 | 解析方式 |

@@ -3,10 +3,12 @@
 
 import argparse
 import ast
+from io import StringIO
 import keyword
 from pathlib import Path
 import re
 import sys
+import tokenize
 
 from design_sql import check_inline_sql, validate_sql, validate_sql_like
 from design_tests import normalize_test_line, validate_test_cases
@@ -26,9 +28,54 @@ STRUCTURED = re.compile(
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*?)\s*$")
 
 
+def expand_inline_code(body):
+    if "`" not in body:
+        return body
+
+    protected = set()
+    try:
+        for token in tokenize.generate_tokens(StringIO(body).readline):
+            if token.type in {tokenize.STRING, tokenize.COMMENT}:
+                protected.update(range(token.start[1], token.end[1]))
+    except (IndentationError, tokenize.TokenError):
+        # The line may be prose, with Python fragments inside it.
+        pass
+    ticks = [index for index, char in enumerate(body) if char == "`" and index not in protected]
+    if len(ticks) % 2:
+        raise SyntaxError("unclosed inline code")
+
+    parts = []
+    previous = 0
+    expect_expression = (
+        (body.startswith("如果") and body.endswith((":", "：")))
+        or body.startswith("验证")
+    )
+    for start, end in zip(ticks[::2], ticks[1::2]):
+        fragment = body[start + 1:end].strip()
+        if not fragment:
+            raise SyntaxError("empty inline code")
+        try:
+            if expect_expression:
+                ast.parse(fragment, mode="eval")
+            elif not check_inline_sql(fragment):
+                tree = ast.parse(fragment)
+                if len(tree.body) != 1 or any(
+                    hasattr(tree.body[0], field) for field in ("body", "cases")
+                ):
+                    raise SyntaxError("expected one expression or simple statement")
+                validate_semaphore_operations(tree)
+        except SyntaxError as error:
+            raise SyntaxError(f"invalid inline code: {error.msg}") from error
+        parts.extend((body[previous:start], fragment))
+        previous = end + 1
+    parts.append(body[previous:])
+    return "".join(parts)
+
+
 def normalize_line(body):
     if check_inline_sql(body):
         return "pass"
+    body = expand_inline_code(body)
     test_line = normalize_test_line(body)
     if test_line is not None:
         return test_line

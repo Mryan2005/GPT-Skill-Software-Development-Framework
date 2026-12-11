@@ -20,9 +20,9 @@ test order_write_failure_rolls_back:
     准备：
         订单存储中有 1 件库存，将写订单操作配置为抛出 OrderWriteFailed。
     执行：
-        提交包含该商品的订单，捕获 OrderWriteFailed。
+        调用 `checkout.submit(request)`，捕获 `OrderWriteFailed`。
     验证：
-        验证捕获到的错误类型为 OrderWriteFailed。
+        验证 `error_type is OrderWriteFailed`。
         验证库存仍为 1，订单表为空。
 
 test successful_order_returns_id:
