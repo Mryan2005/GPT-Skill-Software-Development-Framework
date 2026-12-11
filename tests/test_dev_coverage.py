@@ -65,6 +65,7 @@ class DevCoverageTests(unittest.TestCase):
         self.assertEqual(receipt["requirements"]["B"]["status"], "failed")
         self.assertEqual(receipt["requirements"]["C"]["tests"]["absent"], "missing")
         self.assertEqual(receipt["requirements"]["D"]["status"], "failed")
+        self.assertEqual(receipt["assertion_failures"], ["bad"])
 
     def test_disabled_gtest_entry_is_not_a_pass(self):
         cases = '<testcase classname="Orders" name="Disabled" status="notrun" result="suppressed"/>'
@@ -178,6 +179,43 @@ class DevCoverageTests(unittest.TestCase):
             receipt = json.loads(judged.stdout)
             self.assertIn("acceptance evidence is stale for: app.py", receipt["diagnostics"])
             self.assertEqual(receipt["reviews"], {})
+
+    def test_repair_witness_requires_same_tests_and_reported_assertion(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            old_path, new_path = folder / "before.json", folder / "after.json"
+            common = {"command_sha256": "a" * 64, "mapping_sha256": "d" * 64, "scope": ["R1"]}
+            before = {
+                **common, "status": "incomplete", "junit_sha256": "b" * 64,
+                "snapshot": {"spec.py": "test-v1", "app.py": "bug"},
+                "requirements": {"R1": {"tests": {"tests#button": "failed"}}},
+                "assertion_failures": ["tests#button"],
+            }
+            after = {
+                **common, "status": "passed", "junit_sha256": "c" * 64,
+                "snapshot": {"spec.py": "test-v1", "app.py": "fixed"},
+                "requirements": {"R1": {"tests": {"tests#button": "passed"}}},
+            }
+
+            def run():
+                old_path.write_text(json.dumps(before))
+                new_path.write_text(json.dumps(after))
+                result = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPTS / "verify_dev_repair.py"), str(old_path), str(new_path),
+                     "--test-file", "spec.py", "--witness", "R1", "tests#button"], capture_output=True,
+                )
+                return result.returncode, json.loads(result.stdout)
+
+            self.assertEqual(run()[0], 0)
+            before["assertion_failures"] = []
+            status, receipt = run()
+            self.assertEqual(status, 1)
+            self.assertIn("reported assertion", receipt["diagnostic"])
+            before["assertion_failures"] = ["tests#button"]
+            after["snapshot"]["spec.py"] = "rewritten-test"
+            status, receipt = run()
+            self.assertEqual(status, 1)
+            self.assertIn("acceptance test or fixture changed", receipt["diagnostic"])
 
     def test_uses_intake_for_scope_and_honors_test_process_exit(self):
         entries = [

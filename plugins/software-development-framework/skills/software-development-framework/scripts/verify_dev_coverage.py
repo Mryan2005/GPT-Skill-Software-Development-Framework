@@ -97,6 +97,7 @@ def read_results(report):
     if root.tag.rsplit("}", 1)[-1] not in {"testsuites", "testsuite"}:
         raise ValueError("expected a JUnit testsuite or testsuites report")
     results = {}
+    assertion_failures = set()
     suite_failed = False
     for testcase in root.iter():
         if testcase.tag.rsplit("}", 1)[-1] != "testcase" or not testcase.get("name"):
@@ -120,7 +121,11 @@ def read_results(report):
         else:
             status = "unverified"
         results[key] = status if key not in results else "ambiguous"
-    return results, suite_failed
+        if "failure" in children and "error" not in children and results[key] == "failed":
+            assertion_failures.add(key)
+        else:
+            assertion_failures.discard(key)
+    return results, suite_failed, sorted(assertion_failures)
 
 
 def acceptance_results(mapping, scope, results, approved_cases=None):
@@ -169,7 +174,9 @@ def main():
         cli.error("--handoff-sha256 and --developer require --handoff")
     receipt = {"status": "incomplete", "test_exit_code": None, "requirements": {}}
     try:
-        mapping = json.loads(args.map.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
+        mapping_bytes = args.map.read_bytes()
+        mapping = json.loads(mapping_bytes.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+        receipt["mapping_sha256"] = hashlib.sha256(mapping_bytes).hexdigest()
         if not isinstance(mapping, dict):
             raise ValueError("expected a JSON acceptance map")
         approved = None
@@ -209,6 +216,7 @@ def main():
             raise ValueError("empty verification scope")
         if args.snapshot:
             receipt["snapshot"] = snapshot_paths(args.project, args.snapshot)
+        receipt["command_sha256"] = hashlib.sha256(json.dumps(command, separators=(",", ":")).encode()).hexdigest()
         with TemporaryDirectory(prefix="framework-acceptance-") as scratch:
             report = Path(scratch) / "acceptance.xml"
             invoked = [argument.replace("{junit}", str(report)) for argument in command]
@@ -216,7 +224,7 @@ def main():
             receipt["test_exit_code"] = process.returncode
             if report.is_file():
                 report_bytes = report.read_bytes()
-                results, suite_failed = read_results(report_bytes)
+                results, suite_failed, receipt["assertion_failures"] = read_results(report_bytes)
                 receipt["junit_sha256"] = hashlib.sha256(report_bytes).hexdigest()
             else:
                 results, suite_failed = {}, False

@@ -30,6 +30,18 @@ python3 "$CHECKER" --project /path/to/project --task "$TASK" --map "$MAP" \
 
 有引导记录时，`--task` 默认核对最新记录中的整个任务。用户只要求实现部分需求时，为每个在范围内的 ID 传入 `--requirement`，映射仅列该范围的需求并保留同样的验收标准。无引导记录时按需求原文逐个传入 `--requirement`，再附验收映射。明确排除和延期项保留在报告里，待确认且影响交付的条目仍阻塞。汇总状态为 `passed` 表示映射的测试已运行且通过。覆盖范围以回执的 `scope` 为准。用 `--snapshot` 逐项列出本轮涉及的源码、测试和行为相关的项目内配置或夹具。回执记录这些文件和原始 JUnit 报告的哈希。运行器报告失败、跳过或未知状态的用例不能计为通过。更改实现、验收或需求后重跑。
 
+### 复现失败并核验修复
+
+对可复现的回归，先把针对性测试放到隔离的原实现上运行，再对修复版运行同一套测试。两次使用同一需求范围、测试映射、项目相对参数和快照路径，快照应覆盖测试、夹具及修改的源码。要出具前后对照证据，可运行：
+
+```sh
+python3 "$REPAIR_CHECKER" "$ORIGINAL_RECEIPT" "$REPAIRED_RECEIPT" \
+  --test-file tests/test_orders.py \
+  --witness R001 'tests.test_orders.TestCheckout#test_declined_payment_keeps_cart'
+```
+
+`REPAIR_CHECKER` 是 Skill 的 `verify_dev_repair.py`。分别为需要验证的测试和夹具加上 `--test-file`，每个反例用 `--witness` 提供需求 ID 和选择器。工具会核对同一个断言出现在原版 JUnit 的失败记录中、修复后通过，且两次测试和夹具内容相同。启动错误、跳过或缺少测试无法作为修复证据。
+
 ### 两位独立评审员
 
 `review_dev_change.py --project <项目根目录> -` 同时启动需求验收和源码评审，各有临时 Codex 会话、专属配置和独立记忆设置。实现会话提供确切的代码差异、原始要求和本轮运行证据，避免附送自己的结论或另一位评审的结果。
