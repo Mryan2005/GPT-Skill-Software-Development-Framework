@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from design_intake import read_checkpoint, task_directory
-from dev_snapshot import check_snapshot
+from dev_snapshot import check_snapshot, tracked_change
 from prepare_dev_handoff import load_handoff
 from review_design_syntax import run_reviewer, validated_verdict
 from verify_design_receipts import digest
@@ -152,6 +152,7 @@ def review_role(packet, profile):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", type=Path, help="workspace for checking current acceptance file hashes and requirements")
+    cli.add_argument("--base", help="review the actual Git diff of acceptance snapshot files against this task starting commit")
     cli.add_argument("--handoff", type=Path, help="the same approved handoff used for acceptance")
     cli.add_argument("--handoff-sha256", help="handoff fingerprint supplied by the coordinator")
     cli.add_argument("--developer", help="development agent thread ID for --handoff")
@@ -167,6 +168,8 @@ def main():
         raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
         receipt["sha256"] = hashlib.sha256(raw).hexdigest()
         packet = json.loads(raw.decode("utf-8-sig"))
+        if args.base and isinstance(packet, dict):
+            packet = {**packet, "diff": ""}
         problems = validate_changes(packet)
         receipt["diff_sha256"] = hashlib.sha256(packet["diff"].encode()).hexdigest()
         if problems:
@@ -174,6 +177,13 @@ def main():
             receipt["diagnostics"] = problems
         else:
             check_current_evidence(args, packet)
+            if args.base:
+                if args.project is None or not packet["acceptance"].get("snapshot"):
+                    raise ValueError("--base needs --project and an acceptance snapshot")
+                receipt["base_revision"], packet["diff"] = tracked_change(
+                    args.project, args.base, packet["acceptance"]["snapshot"]
+                )
+                receipt["diff_sha256"] = digest(packet["diff"].encode("utf-8"))
             keys = ("requirements", "diff", "acceptance", "evidence", "design_sha256", "design_revision")
             evidence_packet = {key: packet[key] for key in keys if key in packet}
             with ThreadPoolExecutor(max_workers=len(ROLES)) as pool:
@@ -185,6 +195,10 @@ def main():
                 receipt["verdict"] = "fail"
             elif results == {"pass"} and all(threads) and len(set(threads)) == len(ROLES):
                 check_current_evidence(args, packet)
+                if args.base:
+                    _, current_diff = tracked_change(args.project, receipt["base_revision"], packet["acceptance"]["snapshot"])
+                    if digest(current_diff.encode("utf-8")) != receipt["diff_sha256"]:
+                        raise ValueError("reviewed Git change differs from the current workspace")
                 receipt["verdict"] = "pass"
             elif results == {"pass"}:
                 receipt["diagnostics"] = ["independent reviews must have different session IDs"]

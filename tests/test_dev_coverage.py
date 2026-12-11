@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -6,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = (
@@ -250,6 +253,60 @@ class DevCoverageTests(unittest.TestCase):
             receipt = json.loads(judged.stdout)
             self.assertIn("acceptance evidence is stale for: app.py", receipt["diagnostics"])
             self.assertEqual(receipt["reviews"], {})
+
+    def test_git_review_uses_snapshot_changes_for_both_reviewers(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import review_dev_change
+        with TemporaryDirectory() as directory:
+            repository = Path(directory)
+            project = repository / "nested"
+            project.mkdir()
+
+            def git(*arguments):
+                return subprocess.check_output(["git", *arguments], cwd=repository).decode().strip()
+
+            git("init", "-q")
+            (project / "app.py").write_text("LIMIT = 2\n", encoding="utf-8")
+            (project / "unrelated.py").write_text("None\n", encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Baseline")
+            base = git("rev-parse", "HEAD")
+            (project / "app.py").write_text("LIMIT = 5\n", encoding="utf-8")
+            (project / "unrelated.py").write_text("unrelated_change\n", encoding="utf-8")
+            (project / "new[edge].py").write_text("DEFAULT = 5", encoding="utf-8")
+            snapshot = {
+                path: hashlib.sha256((project / path).read_bytes()).hexdigest()
+                for path in ("app.py", "new[edge].py")
+            }
+            packet = {
+                "diff": "+LIMIT = 4",
+                "requirements": [{"id": "R1", "source": "At most four", "text": "Limit to four"}],
+                "evidence": [{"source": "manual", "text": "Checked one item"}],
+                "acceptance": {"status": "passed", "snapshot": snapshot,
+                               "requirements": {"R1": {"status": "passed", "evidence": "One item"}}},
+            }
+            source = repository / "review.json"
+            source.write_text(json.dumps(packet), encoding="utf-8")
+            args = ["review_dev_change.py", "--project", str(project), "--base", base, str(source)]
+            output = io.StringIO()
+
+            def review(evidence, profile):
+                return {"verdict": "pass", "review_thread": profile.stem, "diagnostics": []}
+
+            with (patch.object(review_dev_change, "review_role", side_effect=review) as reviewers,
+                  patch.object(sys, "argv", args), redirect_stdout(output)):
+                self.assertEqual(review_dev_change.main(), 0)
+            receipt = json.loads(output.getvalue())
+            self.assertEqual(receipt["base_revision"], base)
+            self.assertEqual(reviewers.call_count, 2)
+            for call in reviewers.call_args_list:
+                diff = call.args[0]["diff"]
+                self.assertIn("+LIMIT = 5\n", diff)
+                self.assertIn("b/new[edge].py", diff)
+                self.assertIn("+DEFAULT = 5\n\\ No newline at end of file\n", diff)
+                self.assertNotIn("+LIMIT = 4", diff)
+                self.assertNotIn("unrelated_change", diff)
+                self.assertEqual(receipt["diff_sha256"], hashlib.sha256(diff.encode()).hexdigest())
 
     def test_repair_witness_requires_same_tests_and_reported_assertion(self):
         with TemporaryDirectory() as directory:

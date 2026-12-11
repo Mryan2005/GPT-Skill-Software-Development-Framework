@@ -1,7 +1,9 @@
 """Identify the project files covered by a development acceptance run."""
 
 import hashlib
+import os
 from pathlib import Path
+import subprocess
 
 
 def snapshot_paths(project, paths):
@@ -34,3 +36,25 @@ def check_snapshot(project, expected):
     changed = [path for path in sorted(expected) if actual[path] != expected[path]]
     if changed:
         raise ValueError("acceptance evidence is stale for: " + ", ".join(changed))
+
+
+def git_output(project, command, *, diff_has_exit_code=False):
+    result = subprocess.run(["git", *command], cwd=project, capture_output=True, check=False)
+    if result.returncode and not (diff_has_exit_code and result.returncode == 1):
+        raise ValueError(result.stderr.decode("utf-8", errors="replace").strip() or "git could not read the project")
+    return result.stdout
+
+
+def tracked_change(project, base, snapshot):
+    """Return the current diff for the files covered by an acceptance run."""
+    check_snapshot(project, snapshot)
+    commit = git_output(project, ["rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"]).decode().strip()
+    scope = [f":(literal){path}" for path in snapshot]
+    options = ["--no-ext-diff", "--no-textconv", "--no-color"]
+    tracked = git_output(project, ["diff", *options, "--relative", "--no-renames", commit, "--", *scope])
+    untracked = git_output(project, ["ls-files", "--others", "-z", "--", *scope])
+    changes = [tracked]
+    for name in filter(None, untracked.split(b"\0")):
+        changes.append(git_output(project, ["diff", "--no-index", *options, "--", os.devnull, os.fsdecode(name)],
+                                  diff_has_exit_code=True))
+    return commit, b"".join(changes).decode("utf-8", errors="replace")
