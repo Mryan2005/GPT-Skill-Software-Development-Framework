@@ -81,7 +81,7 @@ def normalize_line(body):
         return "_framework_business_statement"
     original = body
     body = expand_inline_code(body)
-    test_line = normalize_test_line(body)
+    test_line = normalize_test_line(body, original)
     if test_line is not None:
         return test_line
     for phrase, operation in CHINESE_SEMAPHORE.items():
@@ -113,6 +113,8 @@ def normalize_line(body):
             return f"{GOTO}({goto[1]!r})"
         raise SyntaxError("expected label <name>: or goto <name>")
     if re.fullmatch(r"如果.+[:：]", body):
+        if inline := re.fullmatch(r"如果\s*`([^`]+)`\s*[:：]", original):
+            return f"if {inline[1].strip()}:"
         return "if _framework_business_condition:"
     if body in ("否则:", "否则："):
         return "else:"
@@ -218,12 +220,13 @@ def validate_pseudocode(text):
             raise SyntaxError(error.msg, ("", line_number, 1, line)) from error
     code = "\n".join(normalized)
     tree = ast.parse(code)
+    cases = validate_test_cases(tree)
     compile(tree, "<pseudocode>", "exec", dont_inherit=True)
     if not tree.body:
         raise SyntaxError("empty pseudocode block")
     validate_jumps(tree)
     validate_semaphore_operations(tree)
-    return validate_test_cases(tree), any(is_behavior(node) for node in tree.body)
+    return cases, any(is_behavior(node) for node in tree.body)
 
 
 def is_behavior(node):

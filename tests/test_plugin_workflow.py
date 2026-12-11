@@ -77,6 +77,53 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_design_gates_reject_cases_that_cannot_observe_an_error(self):
+        def design(action, assertion):
+            return ("## quota.reserve R001\n```pseudocode\n"
+                    "def reserve():\n    最多预留 4 件。\n"
+                    f"test caps_reservation:\n    when:\n{action}\n    then:\n{assertion}\n```\n")
+
+        reserve = "        result = reserve()"
+        observe = "        验证 `result.total == 4`。"
+        variants = {
+            "valid": (reserve, observe, None),
+            "natural language": (reserve, "        验证预留总数为四。", None),
+            "guarded failure": (reserve, "        if result.total != 4:\n            assert False", None),
+            "inline guarded failure": (reserve, "        如果 `result.total != 4`：\n            assert False", None),
+            "dead branch": (reserve, "        if False:\n            assert result.total == 4", "reachable"),
+            "dead inline branch": (reserve, "        如果 `False`：\n            assert result.total == 4", "reachable"),
+            "always true tuple": (reserve, "        assert (result.total == 4, 'max four')", "nontrivial"),
+            "literal comparison": (reserve, "        assert 4 == 4", "nontrivial"),
+            "short circuit": (reserve, "        assert result.total == 4 or True", "nontrivial"),
+            "inline tautology": (reserve, "        验证 `True`。", "nontrivial"),
+            "dead action": ("        if False:\n            result = reserve()", observe, "needs an action"),
+            "early exit": (reserve, "        if 2 < 4:\n            return\n" + observe, "reachable"),
+            "unconditional failure": (reserve, "        assert False\n" + observe, "reachable"),
+        }
+        for label, (action, assertion, diagnostic) in variants.items():
+            with self.subTest(label=label):
+                content = design(action, assertion)
+                syntax = self.run_script("check_design_syntax.py", "--require-tests", "--require-behavior", "-",
+                                         source=content.encode())
+                packet = {
+                    "design": content, "evidence": [],
+                    "requirements": [{"id": "R001", "source": "最多四", "text": "最多预留四件", "status": "confirmed"}],
+                    "coverage": {"R001": {"section": "quota.reserve", "tests": ["caps_reservation"]}},
+                }
+                review = self.run_script("review_design_logic.py", "--check-coverage", "--require-tests", "-",
+                                         source=json.dumps(packet).encode())
+                receipt = json.loads(review.stdout)
+                if diagnostic:
+                    self.assertEqual(syntax.returncode, 1, syntax.stderr)
+                    self.assertIn(diagnostic.encode(), syntax.stderr)
+                    self.assertEqual(review.returncode, 1, review.stdout)
+                    self.assertIn(diagnostic, receipt["diagnostics"][0]["message"])
+                    self.assertIsNone(receipt["review_thread"])
+                else:
+                    self.assertEqual(syntax.returncode, 0, syntax.stderr)
+                    self.assertEqual(review.returncode, 0, review.stdout)
+                    self.assertEqual(receipt["verdict"], "coverage-only")
+
     def test_uml_references_and_markdown_behavior(self):
         for model, exit_code in (
             (UML, 0),
