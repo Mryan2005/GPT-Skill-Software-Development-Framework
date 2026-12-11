@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Check Framework pseudocode and Python source without executing either."""
+
+import argparse
+import ast
+import keyword
+from pathlib import Path
+import re
+import sys
+
+
+LABEL = "_framework_syntax_label"
+GOTO = "_framework_syntax_goto"
+IDENTIFIER = r"[^\W\d]\w*"
+CONTROL = re.compile(r"^(?:goto|label)\b")
+CHINESE_JUMP = re.compile(rf"^(?:(如果.+?)[，,]\s*)?跳到\s+({IDENTIFIER})[。.]?$")
+STRUCTURED = re.compile(
+    r"^(?:" + "|".join(keyword.kwlist) + r"|match(?=\s)|case(?=\s))\b"
+    r"|^(?:@|\.\.\.$|[^\W\d]\w*\s*(?:[(.\[]|:(?!:)|[+\-*/]?=(?!=)))\s*"
+)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*?)\s*$")
+
+
+def normalize_line(body):
+    if body.startswith(("引入", "从")):
+        explicit = re.fullmatch(r"从\s+([.\w]+)\s+引入\s+(.+)", body)
+        shorthand = re.fullmatch(r"引入\s+(.+)", body)
+        if explicit:
+            source, names = explicit.groups()
+            body = f"from {source} import {names.replace('、', ',').replace('，', ',')}"
+        elif shorthand:
+            names = shorthand[1].replace("、", ",").replace("，", ",")
+            body = f"from _framework_shorthand import {names}"
+        elif body.startswith("引入") or re.match(r"^从\s+[.\w]+\s+引入", body):
+            raise SyntaxError("invalid import statement")
+    jump = CHINESE_JUMP.fullmatch(body)
+    if jump:
+        body = f"goto {jump[2]}"
+    elif body.startswith("跳到") or (body.startswith("如果") and re.search(r"[，,]\s*跳到", body)):
+        raise SyntaxError("expected 跳到 <label>")
+    if CONTROL.match(body):
+        label = re.fullmatch(rf"label\s+({IDENTIFIER}):", body)
+        goto = re.fullmatch(rf"goto\s+({IDENTIFIER})", body)
+        if label and not keyword.iskeyword(label[1]):
+            return f"if {LABEL}({label[1]!r}):"
+        if goto and not keyword.iskeyword(goto[1]):
+            return f"{GOTO}({goto[1]!r})"
+        raise SyntaxError("expected label <name>: or goto <name>")
+    if re.fullmatch(r"如果.+[:：]", body):
+        return "if True:"
+    if body in ("否则:", "否则："):
+        return "else:"
+    if body.startswith("返回"):
+        return "return None"
+    if body.startswith("抛出"):
+        return "raise Exception"
+    if body.startswith("#") or STRUCTURED.match(body):
+        if LABEL in body or GOTO in body:
+            raise SyntaxError("reserved syntax-checker name")
+        return body
+    return "pass"
+
+
+def marker(node, name):
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name:
+        return node.args[0].value
+    return None
+
+
+def validate_jumps(tree):
+    labels = {}
+    jumps = []
+
+    def walk(node, function=None, scopes=(), protected=()):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            function = node if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
+            scopes = protected = ()
+        if isinstance(node, ast.If) and (name := marker(node.test, LABEL)) is not None:
+            if function is None:
+                raise SyntaxError("label must be inside a function", ("", node.lineno, 1, ""))
+            key = function, name
+            if key in labels:
+                raise SyntaxError(f"duplicate label {name}", ("", node.lineno, 1, ""))
+            labels[key] = scopes, protected
+        if isinstance(node, ast.Expr) and (name := marker(node.value, GOTO)) is not None:
+            if function is None:
+                raise SyntaxError("goto must be inside a function", ("", node.lineno, 1, ""))
+            jumps.append((function, name, scopes, protected, node.lineno))
+        for field, value in ast.iter_fields(node):
+            if isinstance(value, list):
+                block = (id(node), field)
+                for child in value:
+                    if isinstance(child, ast.stmt):
+                        child_protected = protected
+                        if isinstance(node, (ast.With, ast.AsyncWith)):
+                            for item in node.items:
+                                target = item.context_expr
+                                if isinstance(target, ast.Call):
+                                    call_name = getattr(target.func, "id", getattr(target.func, "attr", None))
+                                    if call_name in ("transaction", "parallel"):
+                                        child_protected += (block,)
+                                        break
+                        walk(child, function, scopes + (block,), child_protected)
+                    elif isinstance(child, ast.AST):
+                        walk(child, function, scopes, protected)
+            elif isinstance(value, ast.AST):
+                walk(value, function, scopes, protected)
+
+    walk(tree)
+    for function, name, scopes, protected, line in jumps:
+        target = labels.get((function, name))
+        if target is None:
+            message = f"unknown label {name}"
+        elif protected != target[1]:
+            message = "goto crosses a transaction or parallel block boundary"
+        elif scopes[:len(target[0])] != target[0]:
+            message = "goto enters a different block"
+        else:
+            continue
+        raise SyntaxError(message, ("", line, 1, ""))
+
+
+def validate_pseudocode(text):
+    normalized = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        prefix = line[:len(line) - len(line.lstrip())]
+        if prefix.strip(" "):
+            raise SyntaxError("use spaces for indentation", ("", line_number, 1, ""))
+        try:
+            body = line.strip()
+            normalized.append(prefix + normalize_line(body) if body else "")
+        except SyntaxError as error:
+            raise SyntaxError(str(error), ("", line_number, 1, line)) from error
+    code = "\n".join(normalized)
+    tree = ast.parse(code)
+    compile(tree, "<pseudocode>", "exec", dont_inherit=True)
+    if not tree.body:
+        raise SyntaxError("empty pseudocode block")
+    validate_jumps(tree)
+
+
+def validate_markdown(text):
+    opener = None
+    blocks = 0
+    for number, line in enumerate(text.splitlines(), 1):
+        fence = FENCE.match(line)
+        if opener is None:
+            if fence:
+                delimiter, info = fence.groups()
+                info_words = info.split()
+                opener = delimiter, info_words[0].lower() if info_words else "", number
+                body = []
+        elif (fence and fence[1][0] == opener[0][0]
+              and len(fence[1]) >= len(opener[0]) and not fence[2].strip()):
+            _, language, start = opener
+            content = "\n".join(body)
+            try:
+                if language == "pseudocode":
+                    validate_pseudocode(content)
+                    blocks += 1
+                elif language in {"python", "python3", "py"}:
+                    compile(content, "<source>", "exec", dont_inherit=True)
+            except SyntaxError as error:
+                raise SyntaxError(error.msg, ("", start + (error.lineno or 1), 1, "")) from error
+            opener = None
+        else:
+            body.append(line)
+    if opener:
+        raise SyntaxError("unclosed Markdown code fence", ("", opener[2], 1, ""))
+    if not blocks:
+        raise SyntaxError("no pseudocode code fence found")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--format", choices=["markdown", "pseudocode", "python"], default="markdown")
+    parser.add_argument("file", help="path or - for standard input")
+    args = parser.parse_args()
+    try:
+        content = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        if not content.strip():
+            raise SyntaxError("empty input")
+        if args.format == "markdown":
+            validate_markdown(content)
+        elif args.format == "pseudocode":
+            validate_pseudocode(content)
+        else:
+            compile(content, args.file, "exec", dont_inherit=True)
+    except SyntaxError as error:
+        print(f"{args.file}:{error.lineno or 1}: {error.msg}", file=sys.stderr)
+        return 1
+    except (OSError, UnicodeError) as error:
+        print(f"{args.file}: {error}", file=sys.stderr)
+        return 1
+    print(f"{args.file}: syntax OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -25,6 +25,8 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 
 详细设计中的伪代码采用 Python 风格，允许直接写「引入 Protocol」或「如果库存不足，抛出 OutOfStock」。源码骨架采用目标项目的语言，并在项目指定的原型目录中供评审。[语法与配对示例](software-development-framework/references/design-pseudocode.md)
 
+保存前，伪代码和源码骨架均须通过语法合规检查。可用 `python3 software-development-framework/scripts/check_design_syntax.py <设计文件.md>` 检查设计中的伪代码和 Python 骨架。[保存前检查流程](software-development-framework/references/planning.md#保存前语法合规检查)
+
 ## 许可
 
 本仓库以 **GNU Affero General Public License v3.0 only** 发布。SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)。

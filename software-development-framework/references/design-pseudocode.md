@@ -9,6 +9,8 @@
 - `with ...transaction() as tx:` 声明事务边界。正常退出先提交，异常退出回滚，提交成功后才能返回或对外使用事务结果。标明存储契约需要的隔离级别、锁或唯一约束，以及影响行为的失败条件。库存验证与扣减等有竞争的操作应由同一个可验证的存储契约保障。
 - `with parallel() as group:` 表达彼此独立的只读分支。各分支读取同一项设计明确的输入，块退出前等待全部结束。结果按声明顺序对应调用，多个失败时传播声明顺序中的第一个错误，失败时停止消费结果。并发写入通过项目的事务和并发控制接口表达，验收写明允许的最终状态。
 
+设计文件使用 `pseudocode` 围栏。结构语句一行一条，用空格缩进。协议里的签名可以写成 `def method(...) -> Result: ...`。中文条件块可用「如果 条件：」和「否则：」，单行跳转可写「如果 条件，跳到 label。」。普通自然语言语句保持原样。[保存前语法合规检查](planning.md#保存前语法合规检查)
+
 ## 引入名称
 
 | 写法 | 解析方式 |
@@ -25,12 +27,12 @@
 
 ### 设计伪代码
 
-```text
+```pseudocode
 引入 Protocol、AbstractContextManager
 从 dataclasses 引入 dataclass
 
 class OrderStore(Protocol):
-    def transaction(self) -> AbstractContextManager[OrderTransaction]
+    def transaction(self) -> AbstractContextManager[OrderTransaction]: ...
 
 class Checkout:
     def submit(self, req: OrderRequest) -> OrderId:
@@ -48,7 +50,7 @@ class Checkout:
 
 如果设计还需要并发读取商品信息，可以在写事务前加下列语句。该读取用于展示价格和商品信息，库存仍在事务中核实。
 
-```text
+```pseudocode
 with parallel() as group:
     商品 = group.start(catalog.load_items, req.items)
     价格 = group.start(pricing.quote, req.items)
