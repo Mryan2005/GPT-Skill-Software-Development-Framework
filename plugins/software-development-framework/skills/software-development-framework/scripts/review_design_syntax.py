@@ -128,7 +128,13 @@ def main():
     if args.require_behavior and args.format not in {"markdown", "pseudocode"}:
         cli.error("--require-behavior applies to --format markdown or pseudocode")
 
-    receipt = {"verdict": "blocked", "sha256": None, "review_thread": None, "diagnostics": []}
+    checks = {
+        "format": args.format,
+        "dialect": args.dialect.lower() if args.dialect else None,
+        "require_tests": args.require_tests,
+        "require_behavior": args.require_behavior,
+    }
+    receipt = {"verdict": "blocked", "sha256": None, "review_thread": None, "diagnostics": [], "checks": checks}
     try:
         source = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
         receipt["sha256"] = hashlib.sha256(source).hexdigest()
@@ -151,10 +157,7 @@ def main():
             print(json.dumps(receipt, ensure_ascii=False))
             return {"fail": 1, "blocked": 2}[receipt["verdict"]]
         packet = {
-            "format": args.format,
-            "dialect": args.dialect,
-            "require_tests": args.require_tests,
-            "require_behavior": args.require_behavior,
+            **checks,
             "content": source.decode("utf-8-sig"),
             "syntax_checker": {"passed": parsed.returncode == 0, "diagnostics": parser_error},
         }

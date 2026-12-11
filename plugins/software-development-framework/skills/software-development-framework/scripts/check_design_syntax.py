@@ -113,7 +113,7 @@ def normalize_line(body):
             return f"{GOTO}({goto[1]!r})"
         raise SyntaxError("expected label <name>: or goto <name>")
     if re.fullmatch(r"如果.+[:：]", body):
-        return "if True:"
+        return "if _framework_business_condition:"
     if body in ("否则:", "否则："):
         return "else:"
     if body.startswith("返回"):
@@ -121,7 +121,7 @@ def normalize_line(body):
     if body.startswith("抛出"):
         return "raise Exception"
     leading_fragment = re.match(r"^`[^`]+`(.*)$", original)
-    if leading_fragment and re.search(r"[\u3400-\u9fff]", leading_fragment[1]):
+    if leading_fragment and re.match(r"\s*[\u3400-\u9fff，。]", leading_fragment[1]):
         return "_framework_business_statement"
     if body.startswith("#") or STRUCTURED.match(body):
         if LABEL in body or GOTO in body:
@@ -229,64 +229,81 @@ def validate_pseudocode(text):
 def is_behavior(node):
     if isinstance(node, (ast.Import, ast.ImportFrom, ast.Pass)):
         return False
+    if isinstance(node, ast.AnnAssign):
+        return node.value is not None
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
         return False
     if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
         return not node.name.startswith(TEST_PREFIX) and any(is_behavior(child) for child in node.body)
+    if isinstance(node, (
+        ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith,
+        ast.Match, ast.ExceptHandler, ast.match_case,
+    )) or type(node).__name__ == "TryStar":
+        return any(
+            is_behavior(child) for child in ast.iter_child_nodes(node)
+            if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case))
+        )
     return True
 
 
-def validate_markdown(text, *, require_tests=False, require_behavior=False):
+def markdown_parts(text):
     opener = None
-    blocks = 0
-    cases = set()
-    has_behavior = False
     for number, line in enumerate(text.splitlines(), 1):
         fence = FENCE.match(line)
         if opener is None:
             if fence:
                 delimiter, info = fence.groups()
-                info_words = info.split()
-                opener = delimiter, info_words, number
+                opener = delimiter, info.split(), number
                 body = []
+            else:
+                yield number, None, line
         elif (fence and fence[1][0] == opener[0][0]
               and len(fence[1]) >= len(opener[0]) and not fence[2].strip()):
             _, info_words, start = opener
-            language = info_words[0].lower() if info_words else ""
-            content = "\n".join(body)
-            try:
-                if language == "pseudocode":
-                    block_cases, block_has_behavior = validate_pseudocode(content)
-                    has_behavior |= block_has_behavior
-                    for name, line in block_cases.items():
-                        if name in cases:
-                            raise SyntaxError(f"duplicate test {name}", ("", line, 1, ""))
-                        cases.add(name)
-                    blocks += 1
-                elif language in {"python", "python3", "py"}:
-                    compile(content, "<source>", "exec", dont_inherit=True)
-                elif language == "uml":
-                    validate_uml(content)
-                    blocks += 1
-                elif language == "ui":
-                    validate_ui(content)
-                    blocks += 1
-                elif language in {"sql", "sql-like"}:
-                    if len(info_words) > 2:
-                        raise SyntaxError("expected at most one SQL dialect in the code fence")
-                    dialect = info_words[1].lower() if len(info_words) == 2 else None
-                    checker = validate_sql if language == "sql" else validate_sql_like
-                    checker(content, dialect)
-                    blocks += 1
-                elif language and get_close_matches(language, ["pseudocode"], cutoff=0.85):
-                    raise SyntaxError("use the pseudocode fence label", ("", 0, 1, ""))
-            except SyntaxError as error:
-                raise SyntaxError(error.msg, ("", start + (1 if error.lineno is None else error.lineno), 1, "")) from error
+            yield start, info_words, "\n".join(body)
             opener = None
         else:
             body.append(line)
     if opener:
         raise SyntaxError("unclosed Markdown code fence", ("", opener[2], 1, ""))
+
+
+def validate_markdown(text, *, require_tests=False, require_behavior=False):
+    blocks = 0
+    cases = set()
+    has_behavior = False
+    for start, info_words, content in markdown_parts(text):
+        if info_words is None:
+            continue
+        language = info_words[0].lower() if info_words else ""
+        try:
+            if language == "pseudocode":
+                block_cases, block_has_behavior = validate_pseudocode(content)
+                has_behavior |= block_has_behavior
+                for name, line in block_cases.items():
+                    if name in cases:
+                        raise SyntaxError(f"duplicate test {name}", ("", line, 1, ""))
+                    cases.add(name)
+                blocks += 1
+            elif language in {"python", "python3", "py"}:
+                compile(content, "<source>", "exec", dont_inherit=True)
+            elif language == "uml":
+                validate_uml(content)
+                blocks += 1
+            elif language == "ui":
+                validate_ui(content)
+                blocks += 1
+            elif language in {"sql", "sql-like"}:
+                if len(info_words) > 2:
+                    raise SyntaxError("expected at most one SQL dialect in the code fence")
+                dialect = info_words[1].lower() if len(info_words) == 2 else None
+                checker = validate_sql if language == "sql" else validate_sql_like
+                checker(content, dialect)
+                blocks += 1
+            elif language and get_close_matches(language, ["pseudocode"], cutoff=0.85):
+                raise SyntaxError("use the pseudocode fence label", ("", 0, 1, ""))
+        except SyntaxError as error:
+            raise SyntaxError(error.msg, ("", start + (1 if error.lineno is None else error.lineno), 1, "")) from error
     if not blocks:
         raise SyntaxError("no pseudocode, ui, uml, or SQL code fence found")
     if require_tests and not cases:

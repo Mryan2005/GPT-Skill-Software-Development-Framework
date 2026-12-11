@@ -21,6 +21,7 @@ test preserves_form:
         验证表单内容保持原值。
 ```
 """
+CHECKS = {"format": "markdown", "dialect": None, "require_tests": False, "require_behavior": False}
 UML = """class 订单系统(System):
     ...
 class 顾客(Actor):
@@ -53,6 +54,7 @@ class WorkflowTests(unittest.TestCase):
     def test_checks_malformed_control_and_acceptance(self):
         cases = {
             "def f():\n    remaining %=\n": b"invalid syntax",
+            "def f():\n    `订单` = 创建订单(\n": b"never closed",
             "def f():\n    \u5982\u679c `stock = 2`\uff0c\u8df3\u5230 invalid\u3002\n    label invalid:\n        return 0\n": b"invalid inline code",
             "def f():\n    \u5982\u679c `wait(gate)` \u5605\u8a71\uff1a\n        return 0\n": b"standalone",
             "test x:\n    when:\n        ...\n    then:\n        assert ready\n": b"needs an action",
@@ -67,6 +69,13 @@ class WorkflowTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(diagnostic, result.stderr)
+
+    def test_guarded_explicit_failure_is_an_assertion(self):
+        result = self.run_script(
+            "check_design_syntax.py", "--format", "pseudocode", "--require-tests", "-",
+            source=b"test report_error:\n    when:\n        status = submit()\n    then:\n        if status != 200:\n            assert False, 'unexpected status'\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_uml_references_and_markdown_behavior(self):
         for model, exit_code in (
@@ -83,6 +92,8 @@ class WorkflowTests(unittest.TestCase):
         for body, diagnostic in (
             (BEHAVIOR.replace("pseudocode", "pseudocde"), b"pseudocode fence label"),
             (BEHAVIOR.replace("def submit():\n    提交失败时保留表单。\n", ""), b"needs behavior"),
+            (BEHAVIOR.replace("def submit():\n    提交失败时保留表单。", "class Order:\n    id: str"), b"needs behavior"),
+            (BEHAVIOR.replace("    提交失败时保留表单。", "    if ready:\n        pass"), b"needs behavior"),
         ):
             result = self.run_script(
                 "check_design_syntax.py", "--require-tests", "--require-behavior", "-",
@@ -127,25 +138,69 @@ class WorkflowTests(unittest.TestCase):
             packet.write_text(json.dumps({"design": BEHAVIOR, "evidence": []}), encoding="utf-8")
             source_hash = hashlib.sha256(source).hexdigest()
             receipt = {"verdict": "pass", "review_thread": "independent"}
-            syntax.write_text(json.dumps({**receipt, "sha256": source_hash}), encoding="utf-8")
+            syntax.write_text(json.dumps({**receipt, "sha256": source_hash, "checks": CHECKS}), encoding="utf-8")
             logic.write_text(json.dumps({
                 **receipt, "sha256": hashlib.sha256(packet.read_bytes()).hexdigest(),
                 "design_sha256": source_hash,
             }), encoding="utf-8")
 
-            def verify(content):
+            def verify(content, *checks):
                 return self.run_script(
-                    "verify_design_receipts.py", str(packet), str(logic), str(syntax), "-", source=content,
+                    "verify_design_receipts.py", str(packet), str(logic), str(syntax), *checks, "-", source=content,
                 )
 
             self.assertEqual(verify(source).returncode, 0)
+            self.assertIn(b"required format, dialect and checks", verify(source, "--require-behavior").stderr)
             self.assertNotEqual(verify(source + b"\n").returncode, 0)
             packet.write_text(json.dumps({"design": BEHAVIOR, "evidence": ["amended"]}), encoding="utf-8")
             self.assertNotEqual(verify(source).returncode, 0)
 
+    def test_save_review_matches_current_checkpoint_and_completeness(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            env = {**os.environ, "CODEX_HOME": directory}
+            intake = ("--project", str(ROOT))
+            task = json.loads(self.run_script("design_intake.py", *intake, "new", env=env).stdout)["task"]
+            entries = [
+                {"source": "保留表单", "text": "失败保留表单", "status": "confirmed"},
+                {"source": "退款延期", "text": "退款延期", "status": "deferred"},
+            ]
+            checkpoint = self.run_script(
+                "design_intake.py", *intake, "update", task, "0",
+                source=json.dumps(entries).encode(), env=env,
+            )
+            requirements = json.loads(checkpoint.stdout)["items"]
+            packet, logic, syntax = (folder / name for name in ("packet", "logic", "syntax"))
+            source = BEHAVIOR.encode()
+            source_hash = hashlib.sha256(source).hexdigest()
+            receipt = {"verdict": "pass", "review_thread": "independent"}
+            syntax.write_text(json.dumps({**receipt, "sha256": source_hash, "checks": CHECKS}))
+
+            def verify(candidate, scope):
+                packet.write_text(json.dumps({"design": BEHAVIOR, "requirements": candidate}))
+                logic.write_text(json.dumps({
+                    **receipt, "sha256": hashlib.sha256(packet.read_bytes()).hexdigest(),
+                    "design_sha256": source_hash,
+                }))
+                return self.run_script(
+                    "verify_design_receipts.py", str(packet), str(logic), str(syntax),
+                    *intake, "--task", task, "--scope", scope, "-", source=source, env=env,
+                )
+
+            self.assertEqual(verify(requirements, "complete").returncode, 0)
+            self.assertEqual(verify(requirements[:1], "section").returncode, 0)
+            self.assertIn(b"missing checkpoint requirements: R002", verify(requirements[:1], "complete").stderr)
+            updated = {**requirements[0], "text": "失败清空表单"}
+            change = self.run_script(
+                "design_intake.py", *intake, "update", task, "1",
+                source=json.dumps([updated]).encode(), env=env,
+            )
+            self.assertEqual(change.returncode, 0)
+            self.assertIn(b"R001: reviewed requirement differs", verify(requirements, "complete").stderr)
+
     def test_missing_coverage_is_rejected_before_independent_model(self):
         candidate = {
-            "design": BEHAVIOR, "evidence": [],
+            "design": BEHAVIOR + "\n```text\ntest missing_case:\n```\n", "evidence": [],
             "requirements": [
                 {"id": "R001", "source": "失败保留表单", "text": "失败保留输入", "status": "confirmed"},
                 {"id": "R002", "source": "异常不刷新", "text": "异常不刷新列表", "status": "confirmed"},

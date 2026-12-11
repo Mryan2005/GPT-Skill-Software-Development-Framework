@@ -46,19 +46,24 @@ def phase_name(node):
     return None
 
 
-def phase_statements(statements):
+def phase_statements(statements, *, guarded=False):
     for statement in statements:
-        yield statement
+        yield statement, guarded
+        conditional = guarded or (
+            isinstance(statement, ast.If) and not isinstance(statement.test, ast.Constant)
+        ) or isinstance(statement, ast.Match)
         if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             for child in ast.iter_child_nodes(statement):
                 if isinstance(child, ast.stmt):
-                    yield from phase_statements([child])
+                    yield from phase_statements([child], guarded=conditional)
                 elif isinstance(child, (ast.ExceptHandler, ast.match_case)):
-                    yield from phase_statements(child.body)
+                    yield from phase_statements(child.body, guarded=True)
 
 
-def concrete_assertion(statement):
-    return isinstance(statement, ast.Assert) and not isinstance(statement.test, ast.Constant)
+def concrete_assertion(statement, guarded):
+    if not isinstance(statement, ast.Assert):
+        return False
+    return not isinstance(statement.test, ast.Constant) or (guarded and not statement.test.value)
 
 
 def validate_test_cases(tree):
@@ -95,7 +100,7 @@ def validate_test_cases(tree):
             if isinstance(statement, (ast.Return, ast.Raise)):
                 break
             reachable.append(statement)
-        if not any(concrete_assertion(statement) for statement in phase_statements(reachable)):
+        if not any(concrete_assertion(statement, guarded) for statement, guarded in phase_statements(reachable)):
             raise syntax_error("then needs at least one assert or 验证 statement", checks.lineno)
         cases[name] = node.lineno
 

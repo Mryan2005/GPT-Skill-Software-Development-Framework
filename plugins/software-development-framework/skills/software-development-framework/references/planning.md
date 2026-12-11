@@ -33,7 +33,7 @@
 
 1. 从最新需求清单逐项核对设计与验收。先用初始状态、动作和可观察结果明确成功、拒绝、失败和重试。沿相关分支检查变量初始化、事务提交与回滚、信号量释放和并发进程的交错。缺口记录到具体需求 ID。
 2. 将待保存的准确候审稿通过 stdin 检查。详细行为小节用 `review_design_syntax.py --format markdown --require-behavior --require-tests -`，以 `pseudocode` 标行为及验收、`ui` 标界面、`uml` 标文本模型。仅界面或 UML 的初稿使用相应格式的检查。Python 骨架用 `--format python -`，其他源语言用项目的解析器、静态检查或构建工具。记录检查覆盖范围。凡使用 `await` 的设计函数，声明为 `async def`，并核对骨架与调用方。
-3. 使用独立[语法与逻辑审查](syntax-review.md)，核对退出码、通过结论后用 `verify_design_receipts.py` 验证候审 Markdown 的内容指纹。两项都通过才保存设计与骨架。改动候审内容或确认依据后重审，保存后回读。审查缺依赖或无法运行时提供具体命令和公开反馈入口，可独立完成的小节继续推进。保留此前已保存的版本。
+3. 使用独立[语法与逻辑审查](syntax-review.md)，核对退出码、通过结论后用 `verify_design_receipts.py` 验证候审 Markdown 的内容指纹及本地需求记录。普通模式传入项目根目录和任务 ID，交付完整设计核对全部条目，提前保存独立小节使用 `--scope section`。两项都通过才保存设计与骨架。改动候审内容或确认依据后重审，保存后回读。审查缺依赖或无法运行时提供具体命令和公开反馈入口，可独立完成的小节继续推进。保留此前已保存的版本。
 4. `/design review` 对当前修订执行同样的覆盖、语法和逻辑核对。`no-save` 用 `python3 -B <skill-dir>/scripts/check_design_syntax.py --format markdown --require-behavior --require-tests -` 从 stdin 检查详细行为稿。发现可修复的错误时先修正再复查。独立审查无法启动时仍运行可用的静态检查，并在回复中交付清单和结果。实际业务验收在 `/dev` 运行。
 
 UML 采用[纯文本类风格](design-uml.md)表达角色、系统边界和用例。愿望阶段可确认角色和关系，详细设计再关联行为和验收。生成骨架时使用已确认的项目接口和权限契约。
