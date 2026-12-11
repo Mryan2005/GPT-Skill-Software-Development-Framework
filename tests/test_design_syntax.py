@@ -199,6 +199,46 @@ class DesignSyntaxTests(unittest.TestCase):
         result = self.check("message = 'a literal ` without a pair'\n# use ` in docs\n")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_ui_mixes_layout_event_references_and_acceptance_cases(self):
+        result = self.check(
+            '```ui\n<main data-stack="column" data-gap="8px" data-layout="relative">\n'
+            '  <form data-on-submit="Orders.filter"><input id="query" type="search"></form>\n'
+            '  <p data-layout="absolute" data-top="-1rem" data-right="0">Count</p>\n'
+            '</main>\n```\n'
+            '```pseudocode\ntest filter_by_id:\n    when:\n        submit()\n'
+            '    then:\n        assert result == expected\n```\n',
+            "markdown", require_tests=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ui_rejects_layout_and_event_errors(self):
+        for markup, message in (
+            ('<p data-layout="fixed"></p>', "flow, relative, or absolute"),
+            ('<main><button data-layout="absolute"></button></main>', "positioned ancestor"),
+            ('<p data-layout="relative" data-top="twelve"></p>', "must be a length"),
+            ('<p data-top="8px"></p>', "requires relative or absolute"),
+            ('<main data-gap="8px"></main>', "requires data-stack"),
+            ('<button data-on-click="save()"></button>', "behavior reference"),
+            ('<button onclick="save()"></button>', "instead of onclick"),
+            ('<script>save()</script>', "unsupported UI tag"),
+            ('<main><div id="dup"></div><p id="dup"></p></main>', "duplicate UI id"),
+            ('<main><section></main>', "unexpected closing tag"),
+            ('<section>Results', "unclosed UI tag"),
+        ):
+            with self.subTest(markup=markup):
+                result = self.check(markup, "ui")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+
+    def test_ui_diagnostics_point_to_the_markdown_line(self):
+        result = self.check(
+            '# Results\n```ui\n<main data-layout="relative">\n'
+            '    <p data-layout="absolute" data-top="one"></p>\n</main>\n```\n',
+            "markdown",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("-:4: ", result.stderr)
+
     def test_embedded_sql_uses_the_sql_gate(self):
         valid = self.check("執行 `SQL[postgres] SELECT id FROM orders`。")
         invalid = self.check("執行 `SQL[postgres] SELECT id FROM`。")

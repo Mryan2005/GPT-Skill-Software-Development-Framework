@@ -12,6 +12,7 @@ import tokenize
 
 from design_sql import check_inline_sql, validate_sql, validate_sql_like
 from design_tests import normalize_test_line, validate_test_cases
+from design_ui import validate_ui
 
 
 LABEL = "_framework_syntax_label"
@@ -244,6 +245,9 @@ def validate_markdown(text, *, require_tests=False):
                     blocks += 1
                 elif language in {"python", "python3", "py"}:
                     compile(content, "<source>", "exec", dont_inherit=True)
+                elif language == "ui":
+                    validate_ui(content)
+                    blocks += 1
                 elif language in {"sql", "sql-like"}:
                     if len(info_words) > 2:
                         raise SyntaxError("expected at most one SQL dialect in the code fence")
@@ -259,7 +263,7 @@ def validate_markdown(text, *, require_tests=False):
     if opener:
         raise SyntaxError("unclosed Markdown code fence", ("", opener[2], 1, ""))
     if not blocks:
-        raise SyntaxError("no pseudocode or SQL code fence found")
+        raise SyntaxError("no pseudocode, ui, or SQL code fence found")
     if require_tests and not cases:
         raise SyntaxError("design needs at least one pseudocode test case")
 
@@ -267,7 +271,7 @@ def validate_markdown(text, *, require_tests=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--format", choices=["markdown", "pseudocode", "python", "sql", "sql-like"], default="markdown"
+        "--format", choices=["markdown", "pseudocode", "python", "sql", "sql-like", "ui"], default="markdown"
     )
     parser.add_argument("--dialect", help="SQL dialect for --format sql or sql-like")
     parser.add_argument(
@@ -291,6 +295,8 @@ def main():
         elif args.format in {"sql", "sql-like"}:
             checker = validate_sql if args.format == "sql" else validate_sql_like
             checker(content, args.dialect.lower() if args.dialect else None)
+        elif args.format == "ui":
+            validate_ui(content)
         else:
             compile(content, args.file, "exec", dont_inherit=True)
     except SyntaxError as error:

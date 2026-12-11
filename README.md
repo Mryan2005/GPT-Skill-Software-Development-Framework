@@ -29,8 +29,10 @@ cp -R software-development-framework agent-rules /path/to/project/.agents/skills
 | 示例 | 结果 |
 | --- | --- |
 | `$software-development-framework /wish no-save 我希望报表能按时区筛选` | 以只读方式澄清场景与验收，需求足够明确时在回复中给出伪代码和源码骨架草案。 |
+| `$software-development-framework /wish no-save 我想在订单列表加个筛选栏` | 用 HTML 风格的低代码语句起草界面，标明控件、布局及已确认的操作。 |
 | `$software-development-framework /design no-save 细化订单提交的事务与错误路径` | 在回复中展示设计伪代码、目标语言源码骨架和验收案例。 |
 | `$software-development-framework /design review 检查报表接口方案` | 核对接口、兼容性及验证路径。 |
+| `$software-development-framework /design 细化订单筛选界面和提交行为` | 给出界面语句、相对或绝对布局、事件引用和交互验收。 |
 | `$software-development-framework /dev 实现并验证已确认的时区筛选需求` | 在指定范围内完成开发和验收。 |
 | `$software-development-framework /resume` | 核对当前进度、证据和续接位置。 |
 | `$software-development-framework /release v1.2.0` | 按项目的发布流程处理指定版本并验证结果。 |
@@ -38,6 +40,8 @@ cp -R software-development-framework agent-rules /path/to/project/.agents/skills
 详细设计中的伪代码采用 Python 风格，允许直接写「引入 Protocol」或「如果库存不足，抛出 OutOfStock」。源码骨架采用目标项目的语言，并在项目指定的原型目录中供评审。[语法与配对示例](software-development-framework/references/design-pseudocode.md)
 
 自然语言句子也可以夹写代码，例如用反引号标出 `stock < qty` 和 `raise OutOfStock`，把两段代码连成一条条件语句。保存前会检查反引号里的代码语法。
+
+界面设计可以用 HTML 风格的低代码语句编写。布局按 CSS 的正常流、相对和绝对定位描述，事件通过名称引用已有的行为伪代码。[界面语句与示例](software-development-framework/references/design-ui.md)
 
 保存前，伪代码和源码骨架均须通过独立语法审查。审查 Agent 在全新会话中运行，由程序把通过结果绑定到候审内容的指纹。[Agent 配置与运行方式](software-development-framework/references/syntax-review.md)
 

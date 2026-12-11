@@ -15,10 +15,10 @@
 python3 software-development-framework/scripts/review_design_syntax.py --format markdown --require-tests -
 ```
 
-将确切待写入的设计内容传给标准输入。独立的 Python 或 SQL 文件使用 `--format python` 或 `--format sql --dialect <方言>`。伪代码也可用 `--format pseudocode`。语法调试可以单独运行 `check_design_syntax.py`。保存必须使用独立审查入口。
+将确切待写入的设计内容传给标准输入。独立的 Python 或 SQL 文件使用 `--format python` 或 `--format sql --dialect <方言>`。伪代码和界面片段分别可用 `--format pseudocode` 和 `--format ui`。语法调试可以单独运行 `check_design_syntax.py`。保存必须使用独立审查入口。
 
 程序先运行确定性检查，再让独立 Agent 按当前候审内容和机器结果作语法复核。输出 JSON 中的 `verdict` 为 `pass`、`fail` 或 `blocked`，分别对应退出码 0、1、2。机器检查失败时，Agent 即使给出通过意见也无法放行。缺少解析器、Codex 未登录、审查超时或结果无法核验时，保存保持阻塞。成功结果包含审查会话 ID 与候审原始字节的 SHA-256。起草流程须核对指纹才写入，通过后改稿则重新审查。
 
-语法审查适用于 Framework 伪代码、Markdown 中已识别的源码与 SQL、独立的 Python 和 SQL。其他语言仍按项目的原生语法工具核验。语法通过与业务验收分别记录。
+语法审查适用于 Framework 伪代码与界面语句、Markdown 中已识别的源码与 SQL，以及独立的 Python 和 SQL。生成的目标语言骨架仍按项目的原生语法工具核验。语法通过与业务验收分别记录。
 
 隔离设置使用 Codex 的非交互会话、配置与记忆选项。[非交互模式](https://developers.openai.com/codex/noninteractive) · [配置参考](https://developers.openai.com/codex/config-reference)

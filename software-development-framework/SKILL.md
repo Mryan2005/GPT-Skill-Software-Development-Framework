@@ -20,8 +20,8 @@ description: Guide software projects through requirements, design, implementatio
 | 意图或入口 | 交付 |
 | --- | --- |
 | `/init` | 查找项目指令、运行和检验入口、需求位置及发布规则。只补齐当前工作确实缺少的协作资料。 |
-| `/wish` | 澄清愿望。当目标、关键行为和项目技术约定足以评审时，直接生成设计伪代码和目标语言源码骨架草案。读[需求与设计](references/planning.md)。 |
-| `/design`、`/design review` | 制定或评审方案。详细设计同时生成设计伪代码和目标语言源码骨架。读[需求与设计](references/planning.md)。 |
+| `/wish` | 澄清愿望。界面愿望用低代码界面语句表达可确认的页面结构。需求足以评审时，继续生成行为伪代码和目标语言源码骨架草案。读[需求与设计](references/planning.md)。 |
+| `/design`、`/design review` | 制定或评审方案。涉及界面时用 HTML 风格的界面语句明确布局与交互入口。详细设计同时生成设计伪代码和目标语言源码骨架。读[需求与设计](references/planning.md)。 |
 | `/approve <需求或设计>` | 按项目约定记录用户明确批准的范围及唯一可定位的修订。批准范围存在歧义时先确认。 |
 | `/dev <范围>` 或明确的开发请求 | 按指定设计修订和小节实现或修复，通过实际入口验收。读[开发与交付](references/delivery.md)。 |
 | `/preview <功能>` | 用现有实现展示指定路径，报告运行条件、观察结果和限制。只读场景选择无写入的展示方式。 |

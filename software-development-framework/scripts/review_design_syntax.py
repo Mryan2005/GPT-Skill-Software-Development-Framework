@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 SKILL = Path(__file__).resolve().parents[1]
 PROFILE = SKILL / "agents" / "syntax-compliance-reviewer.toml"
 PARSER = SKILL / "scripts" / "check_design_syntax.py"
-FORMATS = ("markdown", "pseudocode", "python", "sql", "sql-like")
+FORMATS = ("markdown", "pseudocode", "python", "sql", "sql-like", "ui")
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
