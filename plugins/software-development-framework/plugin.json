@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "software-development-framework",
+  "version": "0.1.0",
+  "description": "Capture software requirements, generate and review design pseudocode and source skeletons, and guide implementation and acceptance.",
+  "author": {"name": "Mryan2005"},
+  "license": "AGPL-3.0-only",
+  "repository": "https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Software Development Framework",
+        "shortDescription": "Design and verify software",
+        "longDescription": "Preserve requirements through guided design, generate pseudocode and source skeletons, and independently review syntax and behavior.",
+        "developerName": "Mryan2005",
+        "category": "Productivity",
+        "capabilities": ["Interactive"]
+      }
+    }
+  }
+}

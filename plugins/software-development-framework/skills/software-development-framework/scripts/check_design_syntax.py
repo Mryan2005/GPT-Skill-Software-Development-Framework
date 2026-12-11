@@ -3,6 +3,7 @@
 
 import argparse
 import ast
+from difflib import get_close_matches
 from io import StringIO
 import keyword
 from pathlib import Path
@@ -11,8 +12,9 @@ import sys
 import tokenize
 
 from design_sql import check_inline_sql, validate_sql, validate_sql_like
-from design_tests import normalize_test_line, validate_test_cases
+from design_tests import TEST_PREFIX, normalize_test_line, validate_test_cases
 from design_ui import validate_ui
+from design_uml import validate_uml
 
 
 LABEL = "_framework_syntax_label"
@@ -24,7 +26,7 @@ SEMAPHORE_OPERATIONS = {"P", "V", "wait", "signal"}
 CHINESE_SEMAPHORE = {"等待信号量": "wait", "释放信号量": "signal"}
 STRUCTURED = re.compile(
     r"^(?:" + "|".join(keyword.kwlist) + r"|match(?=\s)|case(?=\s))\b"
-    r"|^(?:@|\.\.\.$|[^\W\d]\w*\s*(?:[(.\[]|:(?!:)|[+\-*/]?=(?!=)))\s*"
+    r"|^(?:@|\.\.\.$|[^\W\d]\w*\s*(?:[(.\[]|:(?!:)|(?:\*\*|//|<<|>>|[+\-*/%@&|^])?=(?!=)))\s*"
 )
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*?)\s*$")
 
@@ -49,6 +51,7 @@ def expand_inline_code(body):
     previous = 0
     expect_expression = (
         (body.startswith("如果") and body.endswith((":", "：")))
+        or (body.startswith("如果") and re.search(r"[，,]\s*跳到", body))
         or body.startswith("验证")
     )
     for start, end in zip(ticks[::2], ticks[1::2]):
@@ -57,7 +60,7 @@ def expand_inline_code(body):
             raise SyntaxError("empty inline code")
         try:
             if expect_expression:
-                ast.parse(fragment, mode="eval")
+                validate_semaphore_operations(ast.parse(fragment, mode="eval"))
             elif not check_inline_sql(fragment):
                 tree = ast.parse(fragment)
                 if len(tree.body) != 1 or any(
@@ -75,7 +78,8 @@ def expand_inline_code(body):
 
 def normalize_line(body):
     if check_inline_sql(body):
-        return "pass"
+        return "_framework_business_statement"
+    original = body
     body = expand_inline_code(body)
     test_line = normalize_test_line(body)
     if test_line is not None:
@@ -116,11 +120,14 @@ def normalize_line(body):
         return "return None"
     if body.startswith("抛出"):
         return "raise Exception"
+    leading_fragment = re.match(r"^`[^`]+`(.*)$", original)
+    if leading_fragment and re.search(r"[\u3400-\u9fff]", leading_fragment[1]):
+        return "_framework_business_statement"
     if body.startswith("#") or STRUCTURED.match(body):
         if LABEL in body or GOTO in body:
             raise SyntaxError("reserved syntax-checker name")
         return body
-    return "pass"
+    return "_framework_business_statement"
 
 
 def marker(node, name):
@@ -216,13 +223,24 @@ def validate_pseudocode(text):
         raise SyntaxError("empty pseudocode block")
     validate_jumps(tree)
     validate_semaphore_operations(tree)
-    return validate_test_cases(tree)
+    return validate_test_cases(tree), any(is_behavior(node) for node in tree.body)
 
 
-def validate_markdown(text, *, require_tests=False):
+def is_behavior(node):
+    if isinstance(node, (ast.Import, ast.ImportFrom, ast.Pass)):
+        return False
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+        return False
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        return not node.name.startswith(TEST_PREFIX) and any(is_behavior(child) for child in node.body)
+    return True
+
+
+def validate_markdown(text, *, require_tests=False, require_behavior=False):
     opener = None
     blocks = 0
     cases = set()
+    has_behavior = False
     for number, line in enumerate(text.splitlines(), 1):
         fence = FENCE.match(line)
         if opener is None:
@@ -238,13 +256,18 @@ def validate_markdown(text, *, require_tests=False):
             content = "\n".join(body)
             try:
                 if language == "pseudocode":
-                    for name, line in validate_pseudocode(content).items():
+                    block_cases, block_has_behavior = validate_pseudocode(content)
+                    has_behavior |= block_has_behavior
+                    for name, line in block_cases.items():
                         if name in cases:
                             raise SyntaxError(f"duplicate test {name}", ("", line, 1, ""))
                         cases.add(name)
                     blocks += 1
                 elif language in {"python", "python3", "py"}:
                     compile(content, "<source>", "exec", dont_inherit=True)
+                elif language == "uml":
+                    validate_uml(content)
+                    blocks += 1
                 elif language == "ui":
                     validate_ui(content)
                     blocks += 1
@@ -255,46 +278,59 @@ def validate_markdown(text, *, require_tests=False):
                     checker = validate_sql if language == "sql" else validate_sql_like
                     checker(content, dialect)
                     blocks += 1
+                elif language and get_close_matches(language, ["pseudocode"], cutoff=0.85):
+                    raise SyntaxError("use the pseudocode fence label", ("", 0, 1, ""))
             except SyntaxError as error:
-                raise SyntaxError(error.msg, ("", start + (error.lineno or 1), 1, "")) from error
+                raise SyntaxError(error.msg, ("", start + (1 if error.lineno is None else error.lineno), 1, "")) from error
             opener = None
         else:
             body.append(line)
     if opener:
         raise SyntaxError("unclosed Markdown code fence", ("", opener[2], 1, ""))
     if not blocks:
-        raise SyntaxError("no pseudocode, ui, or SQL code fence found")
+        raise SyntaxError("no pseudocode, ui, uml, or SQL code fence found")
     if require_tests and not cases:
         raise SyntaxError("design needs at least one pseudocode test case")
+    if require_behavior and not has_behavior:
+        raise SyntaxError("design needs behavior in a pseudocode fence")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--format", choices=["markdown", "pseudocode", "python", "sql", "sql-like", "ui"], default="markdown"
+        "--format", choices=["markdown", "pseudocode", "python", "sql", "sql-like", "ui", "uml"], default="markdown"
     )
     parser.add_argument("--dialect", help="SQL dialect for --format sql or sql-like")
     parser.add_argument(
         "--require-tests", action="store_true", help="require an acceptance case in markdown or pseudocode"
     )
+    parser.add_argument("--require-behavior", action="store_true", help="require behavior in pseudocode")
     parser.add_argument("file", help="path or - for standard input")
     args = parser.parse_args()
     if args.dialect and args.format not in {"sql", "sql-like"}:
         parser.error("--dialect applies to --format sql or sql-like")
     if args.require_tests and args.format not in {"markdown", "pseudocode"}:
         parser.error("--require-tests applies to --format markdown or pseudocode")
+    if args.require_behavior and args.format not in {"markdown", "pseudocode"}:
+        parser.error("--require-behavior applies to --format markdown or pseudocode")
     try:
-        content = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        source = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
+        content = source.decode("utf-8-sig")
         if not content.strip():
             raise SyntaxError("empty input")
         if args.format == "markdown":
-            validate_markdown(content, require_tests=args.require_tests)
+            validate_markdown(content, require_tests=args.require_tests, require_behavior=args.require_behavior)
         elif args.format == "pseudocode":
-            if not validate_pseudocode(content) and args.require_tests:
+            cases, has_behavior = validate_pseudocode(content)
+            if args.require_behavior and not has_behavior:
+                raise SyntaxError("design needs behavior in pseudocode")
+            if not cases and args.require_tests:
                 raise SyntaxError("design needs at least one pseudocode test case")
         elif args.format in {"sql", "sql-like"}:
             checker = validate_sql if args.format == "sql" else validate_sql_like
             checker(content, args.dialect.lower() if args.dialect else None)
+        elif args.format == "uml":
+            validate_uml(content)
         elif args.format == "ui":
             validate_ui(content)
         else:

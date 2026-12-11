@@ -66,9 +66,9 @@ test deleting_order_cascades_to_its_items:
 在使用 SQL 的环境中安装 Skill 随附的解析依赖。原有伪代码和 Python 骨架的检查可以独立运行。
 
 ```sh
-python3 -m pip install -r software-development-framework/scripts/requirements-sql.txt
-python3 software-development-framework/scripts/check_design_syntax.py design.md
-python3 software-development-framework/scripts/check_design_syntax.py --format sql --dialect postgres migration.sql
+python3 -m pip install -r plugins/software-development-framework/skills/software-development-framework/scripts/requirements-sql.txt
+python3 plugins/software-development-framework/skills/software-development-framework/scripts/check_design_syntax.py design.md
+python3 plugins/software-development-framework/skills/software-development-framework/scripts/check_design_syntax.py --format sql --dialect postgres migration.sql
 ```
 
 中文类 SQL 先转为 SQL，再用同一个方言解析。缺少解析器、无效语法、未知方言或解析器只能将语句当作不透明命令时，检查失败并阻止保存。评审级联时记录会连带删除或修改的表、受影响的范围及回滚验证。

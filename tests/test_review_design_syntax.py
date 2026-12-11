@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "software-development-framework/scripts/review_design_syntax.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "plugins/software-development-framework/skills/software-development-framework/scripts/review_design_syntax.py"
 SPEC = importlib.util.spec_from_file_location("review_design_syntax", SCRIPT)
 reviewer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reviewer)
