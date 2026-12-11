@@ -11,9 +11,9 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from design_intake import read_checkpoint, task_directory
-from dev_snapshot import check_snapshot, snapshot_paths
+from dev_snapshot import check_approved_tests, check_snapshot, snapshot_paths
 from prepare_dev_handoff import load_handoff
-from verify_design_receipts import validate_checkpoint
+from verify_design_receipts import approved_test_snapshot, validate_checkpoint
 
 
 def requirement_scope(intake, requested, mapping):
@@ -214,8 +214,12 @@ def main():
         receipt["scope"] = list(scope)
         if not scope:
             raise ValueError("empty verification scope")
+        approved_tests = approved_test_snapshot(approved) if approved is not None else {}
+        paths = [*args.snapshot, *approved_tests]
+        snapshot = snapshot_paths(args.project, paths) if paths else None
+        check_approved_tests(approved_tests, snapshot)
         if args.snapshot:
-            receipt["snapshot"] = snapshot_paths(args.project, args.snapshot)
+            receipt["snapshot"] = snapshot
         receipt["command_sha256"] = hashlib.sha256(json.dumps(command, separators=(",", ":")).encode()).hexdigest()
         with TemporaryDirectory(prefix="framework-acceptance-") as scratch:
             report = Path(scratch) / "acceptance.xml"
@@ -229,8 +233,8 @@ def main():
             else:
                 results, suite_failed = {}, False
                 receipt["diagnostic"] = "test command did not produce a JUnit report"
-        if args.snapshot:
-            check_snapshot(args.project, receipt["snapshot"])
+        if snapshot is not None:
+            check_snapshot(args.project, snapshot)
         rows = acceptance_results(mapping, scope, results, approved_cases)
         receipt["requirements"] = rows
         counts = {status: sum(row["status"] == status for row in rows.values())

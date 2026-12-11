@@ -195,6 +195,67 @@ class DevCoverageTests(unittest.TestCase):
             packet["acceptance"]["handoff_sha256"] = "not-current"
             self.assertIn("acceptance evidence must come from this approved handoff", review(*options))
 
+    def test_acceptance_and_delivery_require_approved_test_bytes(self):
+        with TemporaryDirectory() as directory:
+            project = Path(directory)
+            app = project / "app.py"
+            app.write_text("def cap(n):\n    return min(n, 4)\n", encoding="utf-8")
+            original = "from app import cap\nassert cap(7) == 4\n"
+            weakened = original.replace("cap(7)", "cap(4)")
+            test = project / "test_app.py"
+            test.write_text(original, encoding="utf-8")
+            requirement = {"id": "R1", "source": "Cap at four", "text": "Cap at four", "status": "confirmed"}
+            packet = {
+                "design": "Cap at four", "requirements": [requirement],
+                "coverage": {"R1": {"tests": ["above_limit"]}},
+                "artifacts": {"cap-check.py": original}, "acceptance_sources": {"test_app.py": "cap-check.py"},
+            }
+            raw = json.dumps(packet).encode()
+            handoff = project / "handoff.json"
+            handoff.write_text(json.dumps({
+                "designer": "designer", "design_sha256": hashlib.sha256(b"Cap at four").hexdigest(),
+                "packet_sha256": hashlib.sha256(raw).hexdigest(), "reviewed_packet": raw.decode(),
+                "artifact_receipts": {"cap-check.py": {"verdict": "pass", "review_thread": "syntax",
+                                      "sha256": hashlib.sha256(original.encode()).hexdigest(),
+                                      "checks": {"format": "python"}}},
+            }), encoding="utf-8")
+            options = ("--handoff", str(handoff), "--handoff-sha256", hashlib.sha256(handoff.read_bytes()).hexdigest(),
+                       "--developer", "developer")
+            mapping = project / "map.json"
+            mapping.write_text(json.dumps({"R1": {"above_limit": ["above"]}}))
+            report = "pathlib.Path(sys.argv[1]).write_text('<testsuite><testcase name=\"above\"/></testsuite>')"
+
+            def run(check):
+                process = subprocess.run([
+                    sys.executable, "-B", str(SCRIPTS / "verify_dev_coverage.py"), "--project", directory,
+                    "--map", str(mapping), "--requirement", "R1", "--snapshot", "app.py", *options,
+                    "--", sys.executable, "-c", f"import pathlib,sys;{check};{report}", "{junit}",
+                ], capture_output=True)
+                return process.returncode, json.loads(process.stdout)
+
+            status, receipt = run("pass")
+            self.assertEqual(status, 0, receipt)
+            self.assertEqual(receipt["snapshot"]["test_app.py"], hashlib.sha256(original.encode()).hexdigest())
+            status, changed_while_running = run(f"pathlib.Path('test_app.py').write_text({weakened!r})")
+            self.assertEqual(status, 1)
+            self.assertEqual(changed_while_running["test_exit_code"], 0)
+            self.assertIn("acceptance evidence is stale for: test_app.py", changed_while_running["diagnostic"])
+            status, blocked = run("pass")
+            self.assertEqual(status, 1)
+            self.assertIsNone(blocked["test_exit_code"])
+            self.assertIn("differs from the approved design: test_app.py", blocked["diagnostic"])
+
+            receipt["snapshot"]["test_app.py"] = hashlib.sha256(weakened.encode()).hexdigest()
+            review = {"diff": "+cap", "requirements": [requirement], "acceptance": receipt,
+                      "evidence": [{"source": "runner", "text": "above passed"}]}
+            judged = subprocess.run([
+                sys.executable, "-B", str(SCRIPTS / "review_dev_change.py"), "--project", directory, *options, "-",
+            ], input=json.dumps(review).encode(), capture_output=True)
+            self.assertEqual(judged.returncode, 2)
+            result = json.loads(judged.stdout)
+            self.assertIn("differs from the approved design: test_app.py", result["diagnostics"][0])
+            self.assertEqual(result["reviews"], {})
+
     def test_delivery_review_matches_current_intake_requirement_text(self):
         with TemporaryDirectory() as directory:
             env = {**os.environ, "CODEX_HOME": directory}

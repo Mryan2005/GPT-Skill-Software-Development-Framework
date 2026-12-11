@@ -20,6 +20,8 @@
 
 来自两代理交接的任务按[交接说明](handoff.md)传入 `--handoff`，已有单独获批的设计可传入 `--design <批准的候审包>`。映射改用「需求 ID → 设计验收用例 ID → 运行器选择器」。例如 `{"R001":{"declined_payment_keeps_cart":["tests.test_orders.TestCheckout#test_declined_payment_keeps_cart"]}}`。漏掉的设计用例单独显示，整项需求保留为未验证。
 
+有[已批准的可执行验收文件](design-acceptance.md#保留已批准的可执行验收)时，使用交接包或获批设计中的原始测试和夹具。验收自动核对它们的指纹，有传入快照路径时也会把这些文件加入快照。`--snapshot` 仍须列出相关实现文件，供后续评审核对。
+
 下例以 pytest 为例，`CHECKER` 是当前 Skill 中的 `verify_dev_coverage.py`。工具直接以参数数组执行已选定的项目命令，将 `{junit}` 替换为本轮的临时报告路径，并输出 JSON 汇总。
 
 ```sh

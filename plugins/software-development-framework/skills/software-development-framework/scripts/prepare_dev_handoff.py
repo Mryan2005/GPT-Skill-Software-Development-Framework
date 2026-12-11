@@ -7,7 +7,9 @@ from pathlib import Path
 import sys
 
 from design_intake import read_checkpoint, task_directory
-from verify_design_receipts import digest, validate_checkpoint, verify_artifact_receipts, verify_design_evidence
+from verify_design_receipts import (
+    approved_test_snapshot, digest, validate_checkpoint, verify_artifact_receipts, verify_design_evidence,
+)
 
 
 DETAIL_CHECKS = {"format": "markdown", "dialect": None, "require_tests": True, "require_behavior": True}
@@ -61,6 +63,7 @@ def load_handoff(path, expected, developer):
 
 def verify(args):
     handoff, _, packet = load_handoff(args.handoff, args.expected, args.developer)
+    approved_test_snapshot(packet)
     task = handoff.get("task")
     if task and args.task and args.task != task:
         raise ValueError("task does not match the sealed handoff")

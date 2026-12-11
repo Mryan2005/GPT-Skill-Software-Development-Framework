@@ -10,10 +10,10 @@ import subprocess
 import sys
 
 from design_intake import read_checkpoint, task_directory
-from dev_snapshot import check_snapshot, tracked_change
+from dev_snapshot import check_approved_tests, check_snapshot, tracked_change
 from prepare_dev_handoff import load_handoff
 from review_design_syntax import run_reviewer, validated_verdict
-from verify_design_receipts import digest
+from verify_design_receipts import approved_test_snapshot, digest
 
 
 AGENTS = Path(__file__).resolve().parents[1] / "agents"
@@ -102,6 +102,7 @@ def check_handoff_evidence(args, packet):
             or acceptance.get("design_sha256") != digest(raw)
             or (handoff.get("task") and acceptance.get("task") != handoff["task"])):
         raise ValueError("acceptance evidence must come from this approved handoff and intake task")
+    check_approved_tests(approved_test_snapshot(approved), acceptance.get("snapshot"))
     check_requirement_text(packet["requirements"], approved["requirements"], "approved handoff")
     for requirement in packet["requirements"]:
         identifier = requirement["id"]

@@ -11,6 +11,7 @@ import sys
 
 from check_design_syntax import markdown_parts, validate_markdown, validate_pseudocode
 from review_design_syntax import run_reviewer, validated_verdict
+from verify_design_receipts import approved_test_snapshot
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "agents" / "logic-compliance-reviewer.toml"
@@ -62,6 +63,7 @@ def validate_candidate(candidate, *, require_tests=False):
         not nonempty(key) or not nonempty(content) for key, content in artifacts.items()
     ):
         raise ValueError("artifacts must map skeleton identifiers to their exact text")
+    approved_test_snapshot(candidate)
 
     design = candidate["design"]
     sections, known_tests = design_index(design)

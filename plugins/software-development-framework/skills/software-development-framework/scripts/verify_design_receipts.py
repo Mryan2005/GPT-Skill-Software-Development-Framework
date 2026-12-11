@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from design_intake import read_checkpoint, task_directory
+from dev_snapshot import project_relative_file
 from review_design_syntax import FORMATS
 
 
@@ -18,6 +19,24 @@ NATIVE_CHECKS = {"format": "native", "dialect": None, "require_tests": False, "r
 
 def digest(content):
     return hashlib.sha256(content).hexdigest()
+
+
+def approved_test_snapshot(packet):
+    sources = packet.get("acceptance_sources", {})
+    artifacts = packet.get("artifacts", {})
+    if not isinstance(sources, dict):
+        raise ValueError("acceptance_sources must map project-relative test paths to reviewed artifact IDs")
+    snapshot = {}
+    for name, identifier in sources.items():
+        if project_relative_file(name).as_posix() != name:
+            raise ValueError(f"use a normalized project-relative acceptance path: {name}")
+        if not isinstance(identifier, str) or not isinstance(artifacts, dict) or identifier not in artifacts:
+            raise ValueError(f"{name}: acceptance source needs an existing reviewed artifact ID")
+        content = artifacts[identifier]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError(f"{name}: reviewed acceptance source must contain the file text")
+        snapshot[name] = digest(content.encode("utf-8"))
+    return snapshot
 
 
 def matches(receipt, expected):
@@ -76,6 +95,7 @@ def verify_design_evidence(raw, packet, logic, syntax, source, expected_checks, 
         raise ValueError("logic review does not pass for the current design and evidence")
     if expected_checks["require_tests"] and not logic.get("require_tests"):
         raise ValueError("logic receipt does not require an acceptance case for every confirmed requirement")
+    approved_test_snapshot(packet)
     if artifact:
         content = packet["artifacts"][artifact]
         verify_artifact_receipts({"artifacts": {artifact: content}}, {artifact: syntax},

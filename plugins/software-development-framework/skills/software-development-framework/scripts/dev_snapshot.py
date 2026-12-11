@@ -6,15 +6,20 @@ from pathlib import Path
 import subprocess
 
 
+def project_relative_file(name):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("snapshot entries must name project-relative files")
+    path = Path(name)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise ValueError(f"snapshot path must be relative to the project: {name}")
+    return path
+
+
 def snapshot_paths(project, paths):
     root = project.resolve(strict=True)
     snapshot = {}
     for name in paths:
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("snapshot entries must name project-relative files")
-        requested = Path(name)
-        if requested.is_absolute() or ".." in requested.parts or not requested.parts:
-            raise ValueError(f"snapshot path must be relative to the project: {name}")
+        requested = project_relative_file(name)
         path = (root / requested).resolve()
         if not path.is_relative_to(root):
             raise ValueError(f"snapshot path resolves outside the project: {name}")
@@ -36,6 +41,16 @@ def check_snapshot(project, expected):
     changed = [path for path in sorted(expected) if actual[path] != expected[path]]
     if changed:
         raise ValueError("acceptance evidence is stale for: " + ", ".join(changed))
+
+
+def check_approved_tests(expected, snapshot):
+    if not expected:
+        return
+    if not isinstance(snapshot, dict):
+        raise ValueError("approved test files must be included in the acceptance snapshot")
+    changed = sorted(path for path, fingerprint in expected.items() if snapshot.get(path) != fingerprint)
+    if changed:
+        raise ValueError("acceptance test or fixture differs from the approved design: " + ", ".join(changed))
 
 
 def git_output(project, command, *, diff_has_exit_code=False):
