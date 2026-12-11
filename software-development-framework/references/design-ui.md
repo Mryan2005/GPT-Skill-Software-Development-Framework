@@ -6,6 +6,32 @@
 
 可用常见的 HTML 语义标签，例如 `main`、`section`、`form`、`label`、`input`、`button`、`ul`、`li` 和 `table`。为表单控件提供标签，为状态区域写清呈现条件。
 
+### 中文标签和自然语言属性
+
+在同一个 `ui` 块里可以混用中文标签、中文属性和原生 HTML。
+
+```ui
+<表单 关联的函数="filter_orders" 传输到的位置="/orders" 提交方式="get" 位于相对x为1px，相对y为1px地方>
+    <标签 对应控件="order-query">订单编号</标签>
+    <输入框 标识="order-query" 名称="query" 类型="搜索">
+    <按钮 类型="提交">筛选</按钮>
+</表单>
+```
+
+| 写法 | 映射 |
+| --- | --- |
+| `页面`、`区域`、`容器`、`表单` | `main`、`section`、`div`、`form` |
+| `标签`、`输入框`、`按钮`、`文本`、`列表`、`列表项` | `label`、`input`、`button`、`p`、`ul`、`li` |
+| `标识`、`类名`、`名称`、`类型`、`对应控件` | `id`、`class`、`name`、`type`、`for` |
+| `关联的函数="filter_orders"` | 在表单上引用提交处理函数，在按钮上引用点击处理函数。 |
+| `传输到的位置="/orders"`、`提交方式="get"` | 分别对应表单的 `action` 和 `method`。 |
+| `布局="相对"`、`布局="绝对"`、`排列="横向"`、`排列="纵向"` | 分别对应 `relative`、`absolute`、`row`、`column`。`间距` 和 `顶部/右侧/底部/左侧` 对应相同的布局属性。 |
+| `位于相对x为1px，相对y为1px地方` | 等同于 `data-layout="relative" data-left="1px" data-top="1px"`。两处「相对」都可换成「绝对」，仍需有已定位的祖先容器。 |
+
+`关联的函数=""` 和 `传输到的位置=""` 在中文写法中可以作为草案占位。生成可运行原型前补齐实际行为，或保留提交操作为未启用状态。已填写的函数和目的地按同一套规则检查。JavaScript 负责按既有行为伪代码连接事件，处理函数决定使用原生表单提交还是自行处理。[HTML 表单提交属性](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-attributes)
+
+### 布局属性
+
 | 写法 | 映射 |
 | --- | --- |
 | 省略 `data-layout` 或写 `data-layout="flow"` | 使用正常文档流。 |

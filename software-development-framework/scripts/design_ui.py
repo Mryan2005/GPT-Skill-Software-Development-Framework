@@ -16,6 +16,49 @@ OFFSETS = {"data-top", "data-right", "data-bottom", "data-left"}
 EVENTS = {"click", "submit", "input", "change", "keydown", "focus", "blur"}
 HANDLER = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 LENGTH = re.compile(r"(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|vw|vh|ch))")
+TAG_ALIASES = {
+    "页面": "main",
+    "区域": "section",
+    "容器": "div",
+    "表单": "form",
+    "标签": "label",
+    "输入框": "input",
+    "按钮": "button",
+    "文本": "p",
+    "列表": "ul",
+    "列表项": "li",
+}
+ATTRIBUTE_ALIASES = {
+    "标识": "id",
+    "类名": "class",
+    "名称": "name",
+    "类型": "type",
+    "对应控件": "for",
+    "传输到的位置": "action",
+    "提交方式": "method",
+    "布局": "data-layout",
+    "排列": "data-stack",
+    "间距": "data-gap",
+    "顶部": "data-top",
+    "右侧": "data-right",
+    "底部": "data-bottom",
+    "左侧": "data-left",
+}
+VALUE_ALIASES = {
+    "data-layout": {"正常流": "flow", "相对": "relative", "绝对": "absolute"},
+    "data-stack": {"横向": "row", "纵向": "column"},
+    "type": {"文本": "text", "搜索": "search", "提交": "submit", "按钮": "button"},
+}
+ASSOCIATED_EVENTS = {"form": "submit", "button": "click"}
+TAG_TOKEN = re.compile(
+    r'<!--[\s\S]*?-->|(?P<prefix></?)(?P<name>[^\W\d][\w:-]*)'
+    r'''(?P<tail>(?:"[^"]*"|'[^']*'|[^<>"'])*)>'''
+)
+TAG_TAIL_PART = re.compile(r'''"[^"]*"|'[^']*'|[^"']+''')
+POSITION_PHRASE = re.compile(
+    rf"(?<!\S)位于\s*(?P<mode>相对|绝对)\s*x\s*为\s*(?P<x>-?{LENGTH.pattern})"
+    rf"\s*[，,]\s*(?P=mode)\s*y\s*为\s*(?P<y>-?{LENGTH.pattern})\s*(?:的)?地方(?=\s|/|$)"
+)
 
 
 @dataclass
@@ -38,9 +81,33 @@ class UiParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag not in TAGS:
             self.error(f"unsupported UI tag <{tag}>")
-        values = dict(attrs)
-        if len(values) != len(attrs):
-            self.error(f"duplicate attribute on <{tag}>")
+        values = {}
+        placeholders = set()
+        for name, value in attrs:
+            is_placeholder = name in {"关联的函数", "传输到的位置"} and value == ""
+            if name == "关联的函数":
+                event = ASSOCIATED_EVENTS.get(tag)
+                if not event:
+                    self.error("关联的函数 is supported on <form> and <button>")
+                name = f"data-on-{event}"
+            else:
+                name = ATTRIBUTE_ALIASES.get(name, name)
+            if not name.isascii():
+                self.error(f"unsupported UI attribute {name}")
+            if name in values:
+                self.error(f"duplicate attribute {name} on <{tag}>")
+            values[name] = VALUE_ALIASES.get(name, {}).get(value, value)
+            if is_placeholder:
+                placeholders.add(name)
+
+        if "action" in values and (
+            tag != "form" or ("action" not in placeholders and not (values["action"] or "").strip())
+        ):
+            self.error("action requires a non-empty destination on <form>")
+        if "method" in values and (
+            tag != "form" or (values["method"] or "").lower() not in {"get", "post", "dialog"}
+        ):
+            self.error("method must be get, post, or dialog on <form>")
 
         layout = values.get("data-layout", "flow")
         if layout not in {"flow", "relative", "absolute"}:
@@ -64,7 +131,7 @@ class UiParser(HTMLParser):
                     self.error(f"{name} must be a length, such as 8px or -1rem")
             elif name.startswith("data-on-"):
                 event = name[8:]
-                if event not in EVENTS or not HANDLER.fullmatch(value or ""):
+                if event not in EVENTS or (name not in placeholders and not HANDLER.fullmatch(value or "")):
                     self.error(f"{name} requires a supported event and a behavior reference")
             elif name == "style" or name.startswith("on"):
                 self.error(f"use layout attributes, project classes, or a behavior reference instead of {name}")
@@ -103,8 +170,38 @@ class UiParser(HTMLParser):
 
 
 def validate_ui(text):
+    def normalize_tag(match):
+        name = match["name"]
+        if name is None:
+            return match.group()
+        if not name.isascii() and name not in TAG_ALIASES:
+            line = text.count("\n", 0, match.start()) + 1
+            raise SyntaxError(f"unsupported UI tag <{name}>", ("", line, 1, ""))
+
+        def expand_position(phrase):
+            layout = VALUE_ALIASES["data-layout"][phrase["mode"]]
+            attributes = (
+                f'data-layout="{layout}" data-left="{phrase["x"]}" data-top="{phrase["y"]}"'
+            )
+            return attributes + "\n" * phrase.group().count("\n")
+
+        parts = []
+        for part in TAG_TAIL_PART.findall(match["tail"]):
+            if part.startswith(('"', "'")):
+                parts.append(part)
+                continue
+            part = POSITION_PHRASE.sub(expand_position, part)
+            if re.search(r"(?<!\S)位于", part):
+                line = text.count("\n", 0, match.start()) + 1
+                raise SyntaxError(
+                    "expected 位于相对x为<长度>，相对y为<长度>地方 or the same form with 绝对",
+                    ("", line, 1, ""),
+                )
+            parts.append(part)
+        return f"{match['prefix']}{TAG_ALIASES.get(name, name)}{''.join(parts)}>"
+
     parser = UiParser()
-    parser.feed(text)
+    parser.feed(TAG_TOKEN.sub(normalize_tag, text))
     parser.close()
     if parser.elements:
         item = parser.elements[-1]

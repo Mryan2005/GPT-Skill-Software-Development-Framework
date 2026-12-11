@@ -239,6 +239,47 @@ class DesignSyntaxTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("-:4: ", result.stderr)
 
+    def test_ui_supports_chinese_forms_with_natural_position_and_placeholders(self):
+        for opening in (
+            '<表单 关联的函数="" 传输到的位置="" 位于相对x为1px，相对y为1px地方>',
+            '<form 关联的函数="Orders.save" 传输到的位置="/api/orders" '
+            '提交方式="post" 位于相对 x 为 -1rem，相对 y 为 8px 的地方>',
+        ):
+            with self.subTest(opening=opening):
+                result = self.check(
+                    opening + '<标签 对应控件="q">编号</标签>'
+                    '<输入框 标识="q" 名称="query" 类型="搜索">'
+                    '<button 类型="提交">保存</button></表单>',
+                    "ui",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ui_natural_absolute_position_and_quoted_text(self):
+        result = self.check(
+            '<页面 布局="相对" title="<表单 位于相对x为坏值>">'
+            '<!-- <未定义标签> 位于相对x为坏值 -->'
+            '<文本 位于绝对x为50%,绝对y为0地方>状态</p></main>',
+            "ui",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ui_rejects_invalid_or_duplicate_chinese_attributes(self):
+        for markup, message in (
+            ('<表单 关联的函数="save()"></表单>', "behavior reference"),
+            ('<表单 传输到的位置 action="/orders"></表单>', "duplicate attribute action"),
+            ('<form action=""></form>', "non-empty destination"),
+            ('<容器 传输到的位置=""></容器>', "destination on <form>"),
+            ('<文本 布局="相对" 位于相对x为1px，相对y为2px地方></文本>', "duplicate attribute data-layout"),
+            ('<文本 位于相对x为1px，绝对y为1px地方></文本>', "expected 位于"),
+            ('<文本 位于相对x为坏值，相对y为1px地方></文本>', "expected 位于"),
+            ('<文本 位于绝对x为1px，绝对y为1px地方></文本>', "positioned ancestor"),
+            ('<表单 传输到的位值="/orders"></表单>', "unsupported UI attribute"),
+        ):
+            with self.subTest(markup=markup):
+                result = self.check(markup, "ui")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+
     def test_embedded_sql_uses_the_sql_gate(self):
         valid = self.check("執行 `SQL[postgres] SELECT id FROM orders`。")
         invalid = self.check("執行 `SQL[postgres] SELECT id FROM`。")

@@ -41,7 +41,7 @@ cp -R software-development-framework agent-rules /path/to/project/.agents/skills
 
 自然语言句子也可以夹写代码，例如用反引号标出 `stock < qty` 和 `raise OutOfStock`，把两段代码连成一条条件语句。保存前会检查反引号里的代码语法。
 
-界面设计可以用 HTML 风格的低代码语句编写。布局按 CSS 的正常流、相对和绝对定位描述，事件通过名称引用已有的行为伪代码。[界面语句与示例](software-development-framework/references/design-ui.md)
+界面设计可混用 HTML 和中文语句，例如 `<表单 关联的函数="filter_orders" 传输到的位置="/orders" 位于相对x为1px，相对y为1px地方>`。布局按 CSS 映射，事件通过名称引用已有的行为伪代码。[界面语句与示例](software-development-framework/references/design-ui.md)
 
 保存前，伪代码和源码骨架均须通过独立语法审查。审查 Agent 在全新会话中运行，由程序把通过结果绑定到候审内容的指纹。[Agent 配置与运行方式](software-development-framework/references/syntax-review.md)
 
