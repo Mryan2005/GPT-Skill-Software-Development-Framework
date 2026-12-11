@@ -16,6 +16,8 @@ GOTO = "_framework_syntax_goto"
 IDENTIFIER = r"[^\W\d]\w*"
 CONTROL = re.compile(r"^(?:goto|label)\b")
 CHINESE_JUMP = re.compile(rf"^(?:(如果.+?)[，,]\s*)?跳到\s+({IDENTIFIER})[。.]?$")
+SEMAPHORE_OPERATIONS = {"P", "V", "wait", "signal"}
+CHINESE_SEMAPHORE = {"等待信号量": "wait", "释放信号量": "signal"}
 STRUCTURED = re.compile(
     r"^(?:" + "|".join(keyword.kwlist) + r"|match(?=\s)|case(?=\s))\b"
     r"|^(?:@|\.\.\.$|[^\W\d]\w*\s*(?:[(.\[]|:(?!:)|[+\-*/]?=(?!=)))\s*"
@@ -26,6 +28,10 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*?)\s*$")
 def normalize_line(body):
     if check_inline_sql(body):
         return "pass"
+    for phrase, operation in CHINESE_SEMAPHORE.items():
+        if body.startswith(phrase):
+            reference = body[len(phrase):].strip().removesuffix("。")
+            return f"{operation}({reference})"
     if body.startswith(("引入", "从")):
         explicit = re.fullmatch(r"从\s+([.\w]+)\s+引入\s+(.+)", body)
         shorthand = re.fullmatch(r"引入\s+(.+)", body)
@@ -124,6 +130,22 @@ def validate_jumps(tree):
         raise SyntaxError(message, ("", line, 1, ""))
 
 
+def validate_semaphore_operations(tree):
+    statements = {node.value for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        operation = node.func.id
+        if operation not in SEMAPHORE_OPERATIONS:
+            continue
+        if (node not in statements or len(node.args) != 1 or node.keywords
+                or not isinstance(node.args[0], (ast.Name, ast.Attribute, ast.Subscript))):
+            raise SyntaxError(
+                f"{operation} must be a standalone statement with one semaphore reference",
+                ("", node.lineno, 1, ""),
+            )
+
+
 def validate_pseudocode(text):
     normalized = []
     for line_number, line in enumerate(text.splitlines(), 1):
@@ -141,6 +163,7 @@ def validate_pseudocode(text):
     if not tree.body:
         raise SyntaxError("empty pseudocode block")
     validate_jumps(tree)
+    validate_semaphore_operations(tree)
 
 
 def validate_markdown(text):

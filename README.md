@@ -29,6 +29,8 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 
 数据库设计也可写原生 SQL 或中文类 SQL，包括建表、增删改查、外键和级联。SQL 解析加入同一保存检查，所需依赖和示例见[SQL 与中文类 SQL](software-development-framework/references/design-sql.md)。
 
+互斥设计支持 `P/V`、`wait/signal` 和中文信号量语句，纳入保存前语法检查。[信号量互斥与源码示例](software-development-framework/references/design-semaphore.md)
+
 ## 许可
 
 本仓库以 **GNU Affero General Public License v3.0 only** 发布。SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)。

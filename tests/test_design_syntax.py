@@ -95,6 +95,31 @@ class DesignSyntaxTests(unittest.TestCase):
         result = self.check("raise RuntimeError('never execute this')", "python")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_semaphore_operations_support_pv_wait_signal_and_chinese(self):
+        result = self.check(
+            "def protect(gates, key):\n"
+            "    P(gates[key])\n"
+            "    try:\n"
+            "        更新共享状态。\n"
+            "    finally:\n"
+            "        V(gates[key])\n"
+            "    wait(gates[key])\n"
+            "    signal(gates[key])\n"
+            "    等待信号量 gates[key]\n"
+            "    释放信号量 gates[key]。\n"
+            "    self.condition.wait(1.0)\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_semaphore_operations_are_rejected(self):
+        for statement in ("P()", "V(a, b)", "wait(sem=gate)", "signal(1)",
+                          "result = wait(gate)", "等待信号量", "释放信号量 1。"):
+            with self.subTest(statement=statement):
+                result = self.check(f"def protect():\n    {statement}\n")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("-:2:", result.stderr)
+                self.assertIn("one semaphore reference", result.stderr)
+
     def test_sql_and_sql_like_support_crud_tables_and_cascades(self):
         result = self.check(
             "```sql postgres\n"
