@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from design_intake import read_checkpoint, task_directory
+from dev_snapshot import check_snapshot, snapshot_paths
 from verify_design_receipts import validate_checkpoint
 
 
@@ -144,6 +145,7 @@ def main():
     cli.add_argument("--project", type=Path, required=True)
     cli.add_argument("--map", type=Path, required=True, help="JSON map from requirement IDs to JUnit selectors")
     cli.add_argument("--design", type=Path, help="approved design review packet with the original coverage map")
+    cli.add_argument("--snapshot", action="append", default=[], help="project-relative source, fixture, or test file covered by this run")
     cli.add_argument("--task", help="existing Framework intake task UUID")
     cli.add_argument("--requirement", action="append", default=[], help="limit this check to a specific requirement ID")
     cli.add_argument("command", nargs=argparse.REMAINDER, help="test command after --, with {junit} for the report path")
@@ -180,6 +182,8 @@ def main():
         receipt["scope"] = list(scope)
         if not scope:
             raise ValueError("empty verification scope")
+        if args.snapshot:
+            receipt["snapshot"] = snapshot_paths(args.project, args.snapshot)
         with TemporaryDirectory(prefix="framework-acceptance-") as scratch:
             report = Path(scratch) / "acceptance.xml"
             invoked = [argument.replace("{junit}", str(report)) for argument in command]
@@ -190,6 +194,8 @@ def main():
             else:
                 results, suite_failed = {}, False
                 receipt["diagnostic"] = "test command did not produce a JUnit report"
+        if args.snapshot:
+            check_snapshot(args.project, receipt["snapshot"])
         rows = acceptance_results(mapping, scope, results, approved_cases)
         receipt["requirements"] = rows
         counts = {status: sum(row["status"] == status for row in rows.values())

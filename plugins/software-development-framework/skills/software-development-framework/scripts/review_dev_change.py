@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from design_intake import read_checkpoint, task_directory
+from dev_snapshot import check_snapshot
 from review_design_syntax import run_reviewer, validated_verdict
 
 
@@ -78,6 +80,21 @@ def validate_changes(packet):
     return problems
 
 
+def check_current_evidence(project, packet):
+    acceptance = packet["acceptance"]
+    if "snapshot" in acceptance or "task" in acceptance:
+        if project is None:
+            raise ValueError("provide --project to verify the current acceptance evidence")
+    if "snapshot" in acceptance:
+        check_snapshot(project, acceptance["snapshot"])
+    elif any("tests" in row for row in acceptance["requirements"].values() if isinstance(row, dict)):
+        raise ValueError("rerun acceptance with --snapshot before reviewing this project")
+    if "task" in acceptance:
+        checkpoint = read_checkpoint(task_directory(project, acceptance["task"]))
+        if checkpoint["revision"] != acceptance.get("intake_revision"):
+            raise ValueError("requirements changed after the acceptance run")
+
+
 def review_role(packet, profile):
     try:
         thread, result = run_reviewer(packet, profile=profile)
@@ -89,6 +106,7 @@ def review_role(packet, profile):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--project", type=Path, help="workspace for checking current acceptance file hashes and requirements")
     cli.add_argument("file", help="exact JSON review packet or - for standard input")
     args = cli.parse_args()
     receipt = {"verdict": "blocked", "sha256": None, "diff_sha256": None, "reviews": {}, "diagnostics": []}
@@ -102,6 +120,7 @@ def main():
             receipt["verdict"] = "fail"
             receipt["diagnostics"] = problems
         else:
+            check_current_evidence(args.project, packet)
             keys = ("requirements", "diff", "acceptance", "evidence", "design_sha256", "design_revision")
             evidence_packet = {key: packet[key] for key in keys if key in packet}
             with ThreadPoolExecutor(max_workers=len(ROLES)) as pool:
@@ -112,6 +131,7 @@ def main():
             if "fail" in results:
                 receipt["verdict"] = "fail"
             elif results == {"pass"} and all(threads) and len(set(threads)) == len(ROLES):
+                check_current_evidence(args.project, packet)
                 receipt["verdict"] = "pass"
             elif results == {"pass"}:
                 receipt["diagnostics"] = ["independent reviews must have different session IDs"]

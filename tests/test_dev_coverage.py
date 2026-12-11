@@ -126,6 +126,40 @@ class DevCoverageTests(unittest.TestCase):
         self.assertIn("some acceptance tests", result["diagnostics"][0])
         self.assertTrue(any("omits acceptance requirement IDs: R2" in item for item in result["diagnostics"]))
 
+    def test_rejects_green_run_for_changed_source_before_calling_reviewers(self):
+        with TemporaryDirectory() as directory:
+            project = Path(directory)
+            source = project / "app.py"
+            source.write_text("VERSION = 1", encoding="utf-8")
+            mapping = project / "map.json"
+            mapping.write_text('{"R1":["green"]}', encoding="utf-8")
+            write_report = (
+                "import pathlib,sys;"
+                "pathlib.Path(sys.argv[1]).write_text('<testsuite><testcase name=\"green\"/></testsuite>')"
+            )
+            checked = subprocess.run(
+                [sys.executable, "-B", str(SCRIPTS / "verify_dev_coverage.py"),
+                 "--project", directory, "--map", str(mapping), "--requirement", "R1",
+                 "--snapshot", "app.py", "--", sys.executable, "-c", write_report, "{junit}"],
+                check=True, capture_output=True,
+            )
+            acceptance = json.loads(checked.stdout)
+            source.write_text("VERSION = 2", encoding="utf-8")
+            review = {
+                "diff": "+VERSION = 2",
+                "requirements": [{"id": "R1", "source": "Set the version", "text": "Set the version"}],
+                "acceptance": acceptance,
+                "evidence": [{"source": "acceptance test", "text": "green ran before the change"}],
+            }
+            judged = subprocess.run(
+                [sys.executable, "-B", str(SCRIPTS / "review_dev_change.py"), "--project", directory, "-"],
+                input=json.dumps(review).encode(), capture_output=True,
+            )
+            self.assertEqual(judged.returncode, 2)
+            receipt = json.loads(judged.stdout)
+            self.assertIn("acceptance evidence is stale for: app.py", receipt["diagnostics"])
+            self.assertEqual(receipt["reviews"], {})
+
     def test_uses_intake_for_scope_and_honors_test_process_exit(self):
         entries = [
             {"source": "ship", "text": "ship", "status": "confirmed"},
