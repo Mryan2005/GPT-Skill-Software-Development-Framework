@@ -49,7 +49,7 @@ codex plugin add software-development-framework@mryan2005-framework
 
 ## 反馈
 
-在 Codex 中说「报告插件问题」，可获得供检查和编辑的公开反馈草稿。也可从表单选择问题报告或功能建议。[GitHub Issue 表单](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/issues/new/choose)
+在 Codex 中说「报告SoftwareDevelopmentFramework插件问题」，可获得供检查和编辑的公开反馈草稿。也可从表单选择问题报告或功能建议。[GitHub Issue 表单](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/issues/new/choose)
 
 ## Wiki 文档
 

@@ -20,7 +20,7 @@ description: Guide software projects through requirements, design, implementatio
 
 | 意图或入口 | 交付 |
 | --- | --- |
-| 报告插件问题、提出插件建议 | 按[反馈说明](references/feedback.md)生成可复制的草稿，交给用户在 GitHub 提交。 |
+| 报告SoftwareDevelopmentFramework插件问题、提出插件建议 | 按[反馈说明](references/feedback.md)生成可复制的草稿，交给用户在 GitHub 提交。 |
 | `/init` | 查找项目指令、运行和检验入口、需求位置及发布规则。只补齐当前工作确实缺少的协作资料。 |
 | `/wish` | 将愿望整理成初稿，列出目标、范围、成功信号和待确认项。可用低代码写界面草案。细节在 `/design` 展开。读[需求与设计](references/planning.md)。 |
 | `/design`、`/design review` | 补齐可实现的详细设计，覆盖接口、状态、边界、异常和验收。行为用伪代码描述，配套目标语言骨架。界面用 HTML 风格语句表达。读[需求与设计](references/planning.md)。 |
