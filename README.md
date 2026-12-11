@@ -1,0 +1,29 @@
+# Software Development Framework
+
+一个适用于不同技术栈的 Codex Skill，用于维护需求、设计、开发、验证和发布之间的联系。可以把它用于一次变更，也可以用于持续迭代的项目。
+
+## 安装
+
+把仓库中的 `software-development-framework/` 目录完整复制到项目的 `.agents/skills/`，保留 `SKILL.md` 和 `references/` 的相对位置。
+
+```sh
+git clone https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework.git
+mkdir -p /path/to/project/.agents/skills
+cp -R GPT-Skill-Software-Development-Framework/software-development-framework /path/to/project/.agents/skills/
+```
+
+在项目中打开 Codex，显式调用 `$software-development-framework` 即可使用。下列斜杠写法是 Skill 识别的提示词，和自然语言可以配合使用。
+
+| 示例 | 结果 |
+| --- | --- |
+| `$software-development-framework /wish no-save 我希望报表能按时区筛选` | 以只读方式澄清场景与验收。 |
+| `$software-development-framework /design review 检查报表接口方案` | 核对接口、兼容性及验证路径。 |
+| `$software-development-framework /dev 实现并验证已确认的时区筛选需求` | 在指定范围内完成开发和验收。 |
+| `$software-development-framework /resume` | 核对当前进度、证据和续接位置。 |
+| `$software-development-framework /release v1.2.0` | 按项目的发布流程处理指定版本并验证结果。 |
+
+## 许可
+
+本仓库以 **GNU Affero General Public License v3.0 only** 发布。SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)。
+
+该许可适用于本 Skill 及其版权法意义上的派生作品。使用 Skill 开发独立的项目时，项目仍按其自身的许可证分发。
