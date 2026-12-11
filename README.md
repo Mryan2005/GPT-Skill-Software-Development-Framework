@@ -27,7 +27,7 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 
 自然语言句子也可以夹写代码，例如用反引号标出 `stock < qty` 和 `raise OutOfStock`，把两段代码连成一条条件语句。保存前会检查反引号里的代码语法。
 
-保存前，伪代码和源码骨架均须通过语法合规检查。可用 `python3 software-development-framework/scripts/check_design_syntax.py <设计文件.md>` 检查设计中的伪代码和 Python 骨架。[保存前检查流程](software-development-framework/references/planning.md#保存前语法合规检查)
+保存前，伪代码和源码骨架均须通过独立语法审查。审查 Agent 在全新会话中运行，由程序把通过结果绑定到候审内容的指纹。[Agent 配置与运行方式](software-development-framework/references/syntax-review.md)
 
 数据库设计也可写原生 SQL 或中文类 SQL，包括建表、增删改查、外键和级联。SQL 解析加入同一保存检查，所需依赖和示例见[SQL 与中文类 SQL](software-development-framework/references/design-sql.md)。
 
