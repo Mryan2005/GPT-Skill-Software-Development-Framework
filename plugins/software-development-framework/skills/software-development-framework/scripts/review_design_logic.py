@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Review confirmed requirements, behavior and acceptance in an independent session."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from review_design_syntax import run_reviewer, validated_verdict
+
+
+PROFILE = Path(__file__).resolve().parents[1] / "agents" / "logic-compliance-reviewer.toml"
+TEST = re.compile(r"(?m)^(?:test|测试)\s+([^\s:：]+)[:：]\s*$")
+
+
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate_candidate(candidate):
+    if not isinstance(candidate, dict) or not nonempty(candidate.get("design")):
+        raise ValueError("provide a nonempty design string")
+    requirements = candidate.get("requirements")
+    coverage = candidate.get("coverage")
+    evidence = candidate.get("evidence")
+    if not isinstance(requirements, list) or not requirements or not isinstance(coverage, dict):
+        raise ValueError("provide requirements and the coverage map")
+    if not isinstance(evidence, list) or any(
+        not isinstance(entry, dict) or not all(nonempty(entry.get(key)) for key in ("source", "text"))
+        for entry in evidence
+    ):
+        raise ValueError("evidence must list source and text for each excerpt")
+
+    artifacts = candidate.get("artifacts", {})
+    if not isinstance(artifacts, dict) or any(
+        not nonempty(key) or not nonempty(content) for key, content in artifacts.items()
+    ):
+        raise ValueError("artifacts must map skeleton identifiers to their exact text")
+
+    design = candidate["design"]
+    known_tests = set(TEST.findall(design))
+    seen = set()
+    errors = []
+    for requirement in requirements:
+        if not isinstance(requirement, dict) or not all(
+            nonempty(requirement.get(key)) for key in ("id", "source", "text", "status")
+        ):
+            raise ValueError("requirements need id, source, text and status")
+        identifier, status = requirement["id"], requirement["status"]
+        if identifier in seen:
+            raise ValueError(f"duplicate requirement {identifier}")
+        seen.add(identifier)
+        if status not in {"confirmed", "pending", "excluded", "deferred"}:
+            raise ValueError(f"invalid status for {identifier}")
+        if status == "pending":
+            errors.append(f"{identifier}: unresolved requirement affecting this review")
+        if status != "confirmed":
+            continue
+        links = coverage.get(identifier)
+        if not isinstance(links, dict) or not nonempty(links.get("section")):
+            errors.append(f"{identifier}: missing design section")
+            continue
+        section = links["section"]
+        if section not in design:
+            errors.append(f"{identifier}: design entry {section} is missing from the candidate")
+        if not re.search(rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", design):
+            errors.append(f"{identifier}: requirement is missing from the candidate")
+        cases = links.get("tests")
+        if not isinstance(cases, list) or any(not nonempty(case) for case in cases):
+            errors.append(f"{identifier}: acceptance map must list case IDs")
+        elif cases:
+            for case in cases:
+                if case not in known_tests:
+                    errors.append(f"{identifier}: acceptance case {case} is missing from the candidate")
+        elif not nonempty(links.get("verification")) or links["verification"] not in design:
+            errors.append(f"{identifier}: missing acceptance case or explicit review criterion")
+    for identifier in coverage.keys() - seen:
+        errors.append(f"{identifier}: coverage refers to an unknown requirement")
+    return errors
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("file", help="JSON review packet or - for standard input")
+    args = cli.parse_args()
+    receipt = {"verdict": "blocked", "sha256": None, "design_sha256": None, "review_thread": None, "diagnostics": []}
+    try:
+        raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
+        receipt["sha256"] = hashlib.sha256(raw).hexdigest()
+        candidate = json.loads(raw.decode("utf-8-sig"))
+        errors = validate_candidate(candidate)
+        receipt["design_sha256"] = hashlib.sha256(candidate["design"].encode("utf-8")).hexdigest()
+        if errors:
+            receipt["verdict"] = "fail"
+            receipt["diagnostics"] = [{"line": 0, "message": error} for error in errors]
+        else:
+            receipt["review_thread"], result = run_reviewer(candidate, profile=PROFILE)
+            receipt["verdict"] = validated_verdict(result)
+            receipt["diagnostics"] = result["diagnostics"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        receipt["diagnostics"] = [{"line": 0, "message": str(error)}]
+    print(json.dumps(receipt, ensure_ascii=False))
+    return {"pass": 0, "fail": 1, "blocked": 2}[receipt["verdict"]]
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

@@ -1,0 +1,12 @@
+{
+  "name": "mryan2005-framework",
+  "interface": {"displayName": "Mryan2005 Framework"},
+  "plugins": [
+    {
+      "name": "software-development-framework",
+      "source": {"source": "local", "path": "./plugins/software-development-framework"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

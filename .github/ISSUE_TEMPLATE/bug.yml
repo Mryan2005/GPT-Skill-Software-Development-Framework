@@ -1,0 +1,31 @@
+name: 插件问题
+description: 报告需求理解、骨架、编码、安装或审查问题
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题类别
+      options:
+        - 需求理解或遗漏
+        - 伪代码、骨架生成或编码
+        - 安装或独立审查
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 插件版本、Codex 客户端版本和操作系统
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 最小复现步骤
+      description: 可以包含可公开的最小输入、代码或诊断。请先移除密钥、私人路径和非公开源码。
+    validations:
+      required: true
+  - type: textarea
+    id: expectation
+    attributes:
+      label: 预期结果和实际结果
+    validations:
+      required: true

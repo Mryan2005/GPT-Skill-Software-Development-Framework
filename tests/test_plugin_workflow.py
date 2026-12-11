@@ -1,0 +1,166 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "plugins/software-development-framework/skills/software-development-framework/scripts"
+BEHAVIOR = """## checkout.submit R001
+```pseudocode
+def submit():
+    提交失败时保留表单。
+test preserves_form:
+    when:
+        submit_invalid_form()
+    then:
+        验证表单内容保持原值。
+```
+"""
+UML = """class 订单系统(System):
+    ...
+class 顾客(Actor):
+    参与 提交订单
+class 提交订单(UseCase):
+    属于 订单系统
+"""
+
+
+class WorkflowTests(unittest.TestCase):
+    def run_script(self, name, *args, source=b"", env=None):
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / name), *args],
+            input=source, capture_output=True, env=env,
+        )
+
+    def test_utf8_bom_and_marked_prose_under_ascii_locale(self):
+        env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+        result = self.run_script(
+            "check_design_syntax.py", "--format", "pseudocode", "-",
+            source="\ufeffdef f():\n    `reserve()` 嘅結果記為 remaining。\n".encode(), env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_script(
+            "check_design_syntax.py", "--require-tests", "--require-behavior", "-",
+            source=("\ufeff" + BEHAVIOR).encode(), env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_checks_malformed_control_and_acceptance(self):
+        cases = {
+            "def f():\n    remaining %=\n": b"invalid syntax",
+            "def f():\n    \u5982\u679c `stock = 2`\uff0c\u8df3\u5230 invalid\u3002\n    label invalid:\n        return 0\n": b"invalid inline code",
+            "def f():\n    \u5982\u679c `wait(gate)` \u5605\u8a71\uff1a\n        return 0\n": b"standalone",
+            "test x:\n    when:\n        ...\n    then:\n        assert ready\n": b"needs an action",
+            "test x:\n    when:\n        return run()\n    then:\n        assert ready\n": b"exits before then",
+            "test x:\n    when:\n        run()\n    then:\n        assert True\n": b"at least one",
+            "test x:\n    when:\n        run()\n    then:\n        def unused():\n            assert ready\n": b"at least one",
+        }
+        for candidate, diagnostic in cases.items():
+            with self.subTest(candidate=candidate):
+                result = self.run_script(
+                    "check_design_syntax.py", "--format", "pseudocode", "-", source=candidate.encode()
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+
+    def test_uml_references_and_markdown_behavior(self):
+        for model, exit_code in (
+            (UML, 0),
+            (UML.replace("参与 提交订单", "参与 未声明"), 1),
+            (UML.replace("参与 提交订单", "参与 订单系统"), 1),
+            (UML + "class 顾客(Actor):\n    ...\n", 1),
+            (UML.replace("    属于 订单系统\n", ""), 1),
+        ):
+            result = self.run_script(
+                "check_design_syntax.py", "--format", "uml", "-", source=model.encode()
+            )
+            self.assertEqual(result.returncode, exit_code, result.stderr)
+        for body, diagnostic in (
+            (BEHAVIOR.replace("pseudocode", "pseudocde"), b"pseudocode fence label"),
+            (BEHAVIOR.replace("def submit():\n    提交失败时保留表单。\n", ""), b"needs behavior"),
+        ):
+            result = self.run_script(
+                "check_design_syntax.py", "--require-tests", "--require-behavior", "-",
+                source=body.encode(),
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(diagnostic, result.stderr)
+
+    def test_requirements_survive_restart_and_partial_edit(self):
+        with TemporaryDirectory() as home:
+            env = {**os.environ, "CODEX_HOME": home}
+
+            def intake(*args, changes=None, project=ROOT):
+                return self.run_script(
+                    "design_intake.py", "--project", str(project), *args,
+                    env=env, source=json.dumps(changes, ensure_ascii=False).encode(),
+                )
+
+            task = json.loads(intake("new").stdout)["task"]
+            changes = [
+                {"source": "30 秒，失败保留已填内容", "text": "30 秒超时", "status": "confirmed"},
+                {"source": "30 秒，失败保留已填内容", "text": "失败保留已填内容", "status": "confirmed"},
+                {"source": "暂不支持退款", "text": "退款不在范围内", "status": "excluded"},
+            ]
+            first = json.loads(intake("update", task, "0", changes=changes).stdout)
+            amendment = [{"id": "R001", "source": "改为 45 秒", "text": "45 秒超时", "status": "confirmed"}]
+            self.assertEqual(intake("update", task, "1", changes=amendment).returncode, 0)
+            self.assertEqual(intake("update", task, "1", changes=amendment).returncode, 1)
+            restored = json.loads(intake("show", task).stdout)
+            self.assertEqual(restored["revision"], 2)
+            self.assertEqual(restored["items"][0]["text"], "45 秒超时")
+            self.assertEqual(restored["items"][1:], first["items"][1:])
+            self.assertEqual(intake("show", task, project=ROOT.parent).returncode, 1)
+
+    def test_pass_receipts_are_bound_to_design_and_evidence(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            packet = folder / "packet.json"
+            logic = folder / "logic.json"
+            syntax = folder / "syntax.json"
+            source = BEHAVIOR.encode()
+            packet.write_text(json.dumps({"design": BEHAVIOR, "evidence": []}), encoding="utf-8")
+            source_hash = hashlib.sha256(source).hexdigest()
+            receipt = {"verdict": "pass", "review_thread": "independent"}
+            syntax.write_text(json.dumps({**receipt, "sha256": source_hash}), encoding="utf-8")
+            logic.write_text(json.dumps({
+                **receipt, "sha256": hashlib.sha256(packet.read_bytes()).hexdigest(),
+                "design_sha256": source_hash,
+            }), encoding="utf-8")
+
+            def verify(content):
+                return self.run_script(
+                    "verify_design_receipts.py", str(packet), str(logic), str(syntax), "-", source=content,
+                )
+
+            self.assertEqual(verify(source).returncode, 0)
+            self.assertNotEqual(verify(source + b"\n").returncode, 0)
+            packet.write_text(json.dumps({"design": BEHAVIOR, "evidence": ["amended"]}), encoding="utf-8")
+            self.assertNotEqual(verify(source).returncode, 0)
+
+    def test_missing_coverage_is_rejected_before_independent_model(self):
+        candidate = {
+            "design": BEHAVIOR, "evidence": [],
+            "requirements": [
+                {"id": "R001", "source": "失败保留表单", "text": "失败保留输入", "status": "confirmed"},
+                {"id": "R002", "source": "异常不刷新", "text": "异常不刷新列表", "status": "confirmed"},
+            ],
+            "coverage": {"R001": {"section": "checkout.submit", "tests": ["missing_case"]}},
+        }
+        result = self.run_script("review_design_logic.py", "-", source=json.dumps(candidate).encode())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["verdict"], "fail")
+        self.assertIsNone(receipt["review_thread"])
+        messages = [item["message"] for item in receipt["diagnostics"]]
+        self.assertTrue(any("missing_case" in message for message in messages))
+        self.assertTrue(any("R002" in message for message in messages))
+
+
+if __name__ == "__main__":
+    unittest.main()

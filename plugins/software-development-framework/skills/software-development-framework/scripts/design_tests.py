@@ -36,7 +36,7 @@ def normalize_test_line(body):
         assertion = body[2:].strip().strip("。")
         if not assertion:
             raise SyntaxError("验证 requires an assertion")
-        return "assert True"
+        return f"assert {PHASE_PREFIX}prose"
     return None
 
 
@@ -44,6 +44,21 @@ def phase_name(node):
     if isinstance(node, ast.If) and isinstance(node.test, ast.Name) and node.test.id.startswith(PHASE_PREFIX):
         return node.test.id[len(PHASE_PREFIX):]
     return None
+
+
+def phase_statements(statements):
+    for statement in statements:
+        yield statement
+        if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for child in ast.iter_child_nodes(statement):
+                if isinstance(child, ast.stmt):
+                    yield from phase_statements([child])
+                elif isinstance(child, (ast.ExceptHandler, ast.match_case)):
+                    yield from phase_statements(child.body)
+
+
+def concrete_assertion(statement):
+    return isinstance(statement, ast.Assert) and not isinstance(statement.test, ast.Constant)
 
 
 def validate_test_cases(tree):
@@ -64,9 +79,23 @@ def validate_test_cases(tree):
             raise syntax_error("test phases cannot have an else branch", node.lineno)
         for phase in node.body:
             allowed_phases.add(phase)
-        checks = node.body[-1]
-        assertions = (child for statement in checks.body for child in ast.walk(statement))
-        if not any(isinstance(child, ast.Assert) for child in assertions):
+        action, checks = node.body[-2:]
+        for statement in action.body:
+            if isinstance(statement, (ast.Return, ast.Raise)):
+                raise syntax_error("when exits before then can run", statement.lineno)
+        if not any(
+            not isinstance(statement, ast.Pass)
+            and not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant))
+            and not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            for statement in action.body
+        ):
+            raise syntax_error("when needs an action beyond placeholders", action.lineno)
+        reachable = []
+        for statement in checks.body:
+            if isinstance(statement, (ast.Return, ast.Raise)):
+                break
+            reachable.append(statement)
+        if not any(concrete_assertion(statement) for statement in phase_statements(reachable)):
             raise syntax_error("then needs at least one assert or 验证 statement", checks.lineno)
         cases[name] = node.lineno
 

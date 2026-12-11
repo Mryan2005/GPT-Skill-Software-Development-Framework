@@ -7,7 +7,7 @@ import unittest
 
 CHECKER = (
     Path(__file__).resolve().parents[1]
-    / "software-development-framework" / "scripts" / "check_design_syntax.py"
+    / "plugins/software-development-framework/skills/software-development-framework" / "scripts" / "check_design_syntax.py"
 )
 
 

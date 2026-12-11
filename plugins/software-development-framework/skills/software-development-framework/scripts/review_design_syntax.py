@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 SKILL = Path(__file__).resolve().parents[1]
 PROFILE = SKILL / "agents" / "syntax-compliance-reviewer.toml"
 PARSER = SKILL / "scripts" / "check_design_syntax.py"
-FORMATS = ("markdown", "pseudocode", "python", "sql", "sql-like", "ui")
+FORMATS = ("markdown", "pseudocode", "python", "sql", "sql-like", "ui", "uml")
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -56,7 +56,7 @@ def reviewer_environment(home):
     return env
 
 
-def run_reviewer(candidate):
+def run_reviewer(candidate, *, profile=PROFILE, schema_definition=SCHEMA):
     executable = shutil.which("codex")
     if executable is None:
         raise ValueError("Codex CLI is unavailable")
@@ -66,9 +66,9 @@ def run_reviewer(candidate):
         workspace = root / "workspace"
         home.mkdir(mode=0o700)
         workspace.mkdir(mode=0o700)
-        shutil.copyfile(PROFILE, home / "config.toml")
+        shutil.copyfile(profile, home / "config.toml")
         schema = root / "schema.json"
-        schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
+        schema.write_text(json.dumps(schema_definition), encoding="utf-8")
         verdict = root / "verdict.json"
         review = subprocess.run(
             [
@@ -117,12 +117,16 @@ def main():
     cli.add_argument("--format", choices=FORMATS, default="markdown")
     cli.add_argument("--dialect")
     cli.add_argument("--require-tests", action="store_true")
+    cli.add_argument("--require-behavior", action="store_true")
     cli.add_argument("file", help="draft file or - for standard input")
     args = cli.parse_args()
     if args.dialect and args.format not in {"sql", "sql-like"}:
         cli.error("--dialect applies to --format sql or sql-like")
     if args.require_tests and args.format not in {"markdown", "pseudocode"}:
         cli.error("--require-tests applies to --format markdown or pseudocode")
+
+    if args.require_behavior and args.format not in {"markdown", "pseudocode"}:
+        cli.error("--require-behavior applies to --format markdown or pseudocode")
 
     receipt = {"verdict": "blocked", "sha256": None, "review_thread": None, "diagnostics": []}
     try:
@@ -133,6 +137,8 @@ def main():
             options += ["--dialect", args.dialect]
         if args.require_tests:
             options.append("--require-tests")
+        if args.require_behavior:
+            options.append("--require-behavior")
         parsed = subprocess.run(
             [sys.executable, "-B", str(PARSER), *options, "-"], input=source,
             capture_output=True, check=False, timeout=30,
@@ -140,20 +146,21 @@ def main():
         parser_error = parsed.stderr.decode("utf-8", errors="replace").strip()
         if parsed.returncode != 0:
             receipt["parser_error"] = parser_error or f"syntax checker failed (exit {parsed.returncode})"
+            if "SQL checking requires sqlglot" not in parser_error:
+                receipt["verdict"] = "fail"
+            print(json.dumps(receipt, ensure_ascii=False))
+            return {"fail": 1, "blocked": 2}[receipt["verdict"]]
         packet = {
             "format": args.format,
             "dialect": args.dialect,
             "require_tests": args.require_tests,
-            "content": source.decode("utf-8"),
+            "require_behavior": args.require_behavior,
+            "content": source.decode("utf-8-sig"),
             "syntax_checker": {"passed": parsed.returncode == 0, "diagnostics": parser_error},
         }
         receipt["review_thread"], result = run_reviewer(packet)
-        review_verdict = validated_verdict(result)
+        receipt["verdict"] = validated_verdict(result)
         receipt["diagnostics"] = result["diagnostics"]
-        if parsed.returncode != 0:
-            receipt["verdict"] = "fail"
-        else:
-            receipt["verdict"] = review_verdict
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         receipt["diagnostics"] = [{"line": 0, "message": str(error)}]
 
@@ -162,4 +169,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

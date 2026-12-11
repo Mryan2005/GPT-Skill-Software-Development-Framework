@@ -1,13 +1,13 @@
 # Software Development Framework
 
-一个适用于不同技术栈的 Codex Skill，用于维护需求、设计、开发、验证和发布之间的联系。可以把它用于一次变更，也可以用于持续迭代的项目。
+一个适用于不同技术栈的 Codex 插件，用于维护需求、设计、开发、验证和发布之间的联系。可以把它用于一次变更，也可以用于持续迭代的项目。
 
 ## 文档导航
 
 | 文档 | 内容 |
 | --- | --- |
 | [Wiki 首页](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki) | Framework 概览和文档目录。 |
-| [快速开始](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Getting-Started) | 安装两个 Skill，从 `/wish`、`/design` 到 `/dev`。 |
+| [快速开始](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Getting-Started) | 安装插件，从 `/wish`、`/design` 到 `/dev`。 |
 | [使用示例](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Examples) | 常用命令、界面与验收配对示例、Agent 规则示例。 |
 | [设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) | 自然语言伪代码、中文 HTML、SQL、信号量和测试用例。 |
 | [语句手册](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Statement-Reference) | 按语句查阅写法、示例与检查规则，包括 P/V 操作和 SQL 增删改查。 |
@@ -28,22 +28,28 @@
 
 ## 安装
 
-把仓库中的 `software-development-framework/` 和 `agent-rules/` 目录完整复制到项目的 `.agents/skills/`，保留各 Skill 内的相对位置。
+### Codex CLI
 
 ```sh
-git clone https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework.git
-mkdir -p /path/to/project/.agents/skills
-cd GPT-Skill-Software-Development-Framework
-cp -R software-development-framework agent-rules /path/to/project/.agents/skills/
+codex plugin marketplace add Mryan2005/GPT-Skill-Software-Development-Framework --ref main
+codex plugin add software-development-framework@mryan2005-framework
 ```
 
-在项目中打开 Codex，调用 `$software-development-framework` 进入开发工作流。常用命令、界面与验收配对示例可在 [Wiki 使用示例](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Examples) 中查看。
+### Codex 桌面端
 
-详细设计可使用自然语言夹写代码、按位置／动作／样式编写的界面语句、SQL、信号量与测试验收语句。伪代码和源码骨架保存前须通过独立语法审查。[设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) · [独立语法审查](software-development-framework/references/syntax-review.md)
+通过上面的命令注册仓库市场后打开 Codex，进入「插件」，搜索 **Software Development Framework** 并安装。已由 CLI 安装时，在新的项目会话中使用插件即可。两个 Skill 分别是 `$software-development-framework` 和 `$agent-rules`。
 
-## 给项目里的 Agent 立规矩
+### 开始设计
 
-用 `$agent-rules` 制定、更新或审查共享规则。项目通用规则写入生效的 `AGENTS.md`，目录或角色专属规则放到对应位置。独立语法审查继续使用专属配置和隔离会话。[Agent 规则 Skill](agent-rules/SKILL.md)
+用 `/wish` 澄清需求，再用 `/design` 细化伪代码、源码骨架与验收。两者沿用同一份需求清单，逐条保留答案、限制和例外。普通模式在项目外保存本地引导记录，`no-save` 在回复中展示完整清单。UML 以文本围栏保存在设计 Markdown 中。
+
+保存前核对需求覆盖，并通过独立语法与逻辑审查。检查入口需要 Python 3.10 或以上，SQL 检查另需安装随 Skill 提供的依赖，独立审查需要可运行且能登录的 Codex CLI。[独立审查与环境要求](plugins/software-development-framework/skills/software-development-framework/references/syntax-review.md)
+
+用 `$agent-rules` 维护项目共享规则及其适用范围。独立审查使用专属配置和隔离会话。[Agent 规则 Skill](plugins/software-development-framework/skills/agent-rules/SKILL.md)
+
+## 反馈
+
+在 Codex 中说「报告插件问题」，可获得供检查和编辑的公开反馈草稿。也可从表单选择问题报告或功能建议。[GitHub Issue 表单](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/issues/new/choose)
 
 ## Wiki 文档
 
