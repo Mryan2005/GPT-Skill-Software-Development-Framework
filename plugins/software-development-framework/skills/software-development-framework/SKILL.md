@@ -22,10 +22,10 @@ description: Guide software projects through requirements, design, implementatio
 | --- | --- |
 | 报告插件问题、提出插件建议 | 按[反馈说明](references/feedback.md)生成可复制的草稿，交给用户在 GitHub 提交。 |
 | `/init` | 查找项目指令、运行和检验入口、需求位置及发布规则。只补齐当前工作确实缺少的协作资料。 |
-| `/wish` | 澄清愿望。界面愿望用低代码界面语句表达可确认的页面结构。需求足以评审时，继续生成行为伪代码和目标语言源码骨架草案。读[需求与设计](references/planning.md)。 |
-| `/design`、`/design review` | 制定或评审方案。涉及界面时用 HTML 风格的界面语句明确布局与交互入口。详细设计同时生成设计伪代码和目标语言源码骨架。读[需求与设计](references/planning.md)。 |
+| `/wish` | 将愿望整理成初稿，列出目标、范围、成功信号和待确认项。可用低代码写界面草案。细节在 `/design` 展开。读[需求与设计](references/planning.md)。 |
+| `/design`、`/design review` | 补齐可实现的详细设计，覆盖接口、状态、边界、异常和验收。行为用伪代码描述，配套目标语言骨架。界面用 HTML 风格语句表达。读[需求与设计](references/planning.md)。 |
 | `/approve <需求或设计>` | 按项目约定记录用户明确批准的范围及唯一可定位的修订。批准范围存在歧义时先确认。 |
-| `/dev <范围>` 或明确的开发请求 | 按指定设计修订和小节实现或修复，通过实际入口验收。读[开发与交付](references/delivery.md)。 |
+| `/dev <范围>` 或明确的开发请求 | 按指定设计修订和小节实现或修复，对照每条需求验证实际行为。读[开发与交付](references/delivery.md)。 |
 | `/preview <功能>` | 用现有实现展示指定路径，报告运行条件、观察结果和限制。只读场景选择无写入的展示方式。 |
 | `/version`、`/version plan`、`/version goal` | 查阅版本目标与交付状态，或按明确的规划指令调整版本范围。读[需求与设计](references/planning.md)。 |
 | `/release <版本>` | 核对待发布范围、证据和发布授权。按项目发布流程操作并核验结果。读[开发与交付](references/delivery.md)。 |
@@ -35,4 +35,4 @@ description: Guide software projects through requirements, design, implementatio
 
 省略实现或发布目标时，从当前请求和已经确认的工作范围中解析。多个目标仍然合理时，确认具体目标。组合请求按授权范围衔接各阶段。
 
-详细设计的验收案例用[同一套伪代码](references/design-acceptance.md)编写。进入开发时按案例标识生成或补齐项目测试、运行并记录结果。
+详细设计的验收案例用[同一套伪代码](references/design-acceptance.md)编写。进入开发时按案例标识生成或补齐项目测试。完成结论须对应本轮实际运行的验收证据。

@@ -151,6 +151,12 @@ class WorkflowTests(unittest.TestCase):
 
             self.assertEqual(verify(source).returncode, 0)
             self.assertIn(b"required format, dialect and checks", verify(source, "--require-behavior").stderr)
+            detailed = {**CHECKS, "require_tests": True}
+            syntax.write_text(json.dumps({**receipt, "sha256": source_hash, "checks": detailed}))
+            self.assertIn(b"logic receipt does not require", verify(source, "--require-tests").stderr)
+            logic.write_text(json.dumps({**json.loads(logic.read_text()), "require_tests": True}))
+            self.assertEqual(verify(source, "--require-tests").returncode, 0)
+            syntax.write_text(json.dumps({**receipt, "sha256": source_hash, "checks": CHECKS}))
             self.assertNotEqual(verify(source + b"\n").returncode, 0)
             packet.write_text(json.dumps({"design": BEHAVIOR, "evidence": ["amended"]}), encoding="utf-8")
             self.assertNotEqual(verify(source).returncode, 0)
@@ -197,6 +203,22 @@ class WorkflowTests(unittest.TestCase):
             )
             self.assertEqual(change.returncode, 0)
             self.assertIn(b"R001: reviewed requirement differs", verify(requirements, "complete").stderr)
+
+    def test_detailed_logic_review_rejects_unmapped_requirement_even_with_other_tests(self):
+        candidate = {
+            "design": BEHAVIOR + "\n核对标题和完整的范围。\n",
+            "requirements": [{"id":"R001","source":"失败保留表单","text":"保留表单","status":"confirmed"}],
+            "coverage": {"R001":{"section":"checkout.submit","tests":[],"verification":"核对标题和完整的范围。"}},
+            "evidence": [],
+        }
+        result = self.run_script(
+            "review_design_logic.py", "--require-tests", "-", source=json.dumps(candidate).encode(),
+        )
+        self.assertEqual(result.returncode, 1)
+        receipt = json.loads(result.stdout)
+        self.assertTrue(receipt["require_tests"])
+        self.assertIsNone(receipt["review_thread"])
+        self.assertIn("detailed design requires an acceptance case", receipt["diagnostics"][0]["message"])
 
     def test_missing_coverage_is_rejected_before_independent_model(self):
         candidate = {

@@ -64,6 +64,8 @@ def main():
         design = packet["design"].encode("utf-8")
         if not matches(logic, digest(raw)) or logic.get("design_sha256") != digest(design):
             raise ValueError("logic review does not pass for the current design and evidence")
+        if args.require_tests and not logic.get("require_tests"):
+            raise ValueError("logic receipt does not require an acceptance case for every confirmed requirement")
         candidate = packet["artifacts"][args.artifact].encode("utf-8") if args.artifact else design
         expected_checks = {
             "format": args.format,

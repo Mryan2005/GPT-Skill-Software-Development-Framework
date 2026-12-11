@@ -43,7 +43,7 @@ def design_index(design):
     return sections, tests
 
 
-def validate_candidate(candidate):
+def validate_candidate(candidate, *, require_tests=False):
     if not isinstance(candidate, dict) or not nonempty(candidate.get("design")):
         raise ValueError("provide a nonempty design string")
     requirements = candidate.get("requirements")
@@ -99,6 +99,8 @@ def validate_candidate(candidate):
             for case in cases:
                 if case not in known_tests:
                     errors.append(f"{identifier}: acceptance case {case} is missing from the candidate")
+        elif require_tests:
+            errors.append(f"{identifier}: detailed design requires an acceptance case")
         elif not nonempty(links.get("verification")) or links["verification"] not in design:
             errors.append(f"{identifier}: missing acceptance case or explicit review criterion")
     for identifier in coverage.keys() - seen:
@@ -108,14 +110,15 @@ def validate_candidate(candidate):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--require-tests", action="store_true", help="require a pseudocode case for every confirmed requirement")
     cli.add_argument("file", help="JSON review packet or - for standard input")
     args = cli.parse_args()
-    receipt = {"verdict": "blocked", "sha256": None, "design_sha256": None, "review_thread": None, "diagnostics": []}
+    receipt = {"require_tests": args.require_tests, "verdict": "blocked", "sha256": None, "design_sha256": None, "review_thread": None, "diagnostics": []}
     try:
         raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
         receipt["sha256"] = hashlib.sha256(raw).hexdigest()
         candidate = json.loads(raw.decode("utf-8-sig"))
-        errors = validate_candidate(candidate)
+        errors = validate_candidate(candidate, require_tests=args.require_tests)
         receipt["design_sha256"] = hashlib.sha256(candidate["design"].encode("utf-8")).hexdigest()
         if errors:
             receipt["verdict"] = "fail"

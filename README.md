@@ -41,7 +41,7 @@ codex plugin add software-development-framework@mryan2005-framework
 
 ### 开始设计
 
-用 `/wish` 澄清需求，再用 `/design` 细化伪代码、源码骨架与验收。两者沿用同一份需求清单，逐条保留答案、限制和例外。普通模式在项目外保存本地引导记录，`no-save` 在回复中展示完整清单。UML 以文本围栏保存在设计 Markdown 中。
+用 `/wish` 形成愿望初稿，明确目标、范围和待确认项。用 `/design` 细化接口、状态、异常、伪代码、源码骨架与逐项验收，再通过 `/dev` 实现并运行项目测试。各阶段沿用同一份需求清单，逐条保留答案、限制和例外。普通模式在项目外保存本地引导记录，`no-save` 在回复中展示完整清单。UML 以文本围栏保存在设计 Markdown 中。
 
 保存前核对需求覆盖，并通过独立语法与逻辑审查。检查入口需要 Python 3.10 或以上，SQL 检查另需安装随 Skill 提供的依赖，独立审查需要可运行且能登录的 Codex CLI。[独立审查与环境要求](plugins/software-development-framework/skills/software-development-framework/references/syntax-review.md)
 

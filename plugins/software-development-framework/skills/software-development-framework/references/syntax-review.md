@@ -25,7 +25,7 @@ python3 plugins/software-development-framework/skills/software-development-frame
 
 ## 独立逻辑审查与需求覆盖
 
-`review_design_logic.py -` 接收 UTF-8 JSON。四个字段分别提供准确的候审 Markdown、适用于当前范围的需求清单条目、覆盖映射和必要的项目证据。以下为单个小节的输入示例。
+`review_design_logic.py --require-tests -` 接收 UTF-8 JSON。详细行为设计用此参数要求每个已确认条目关联真实验收用例。概念稿可省略该参数。四个字段分别提供准确的候审 Markdown、适用于当前范围的需求清单条目、覆盖映射和必要的项目证据。以下为单个小节的输入示例。
 
 ```json
 {
