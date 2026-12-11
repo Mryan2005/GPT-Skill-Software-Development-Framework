@@ -26,28 +26,46 @@ def seal(args):
         raise ValueError("record the designer and the project's development authorization reference")
     if len({args.designer, syntax["review_thread"], logic["review_thread"]}) != 3:
         raise ValueError("design and its reviews need separate agent sessions")
+    if args.task:
+        checkpoint = read_checkpoint(task_directory(args.project, args.task))
+        validate_checkpoint(packet, checkpoint, complete=True)
     handoff = {
+        "task": args.task,
         "designer": args.designer,
         "authorization_reference": args.authorization_reference,
         "design_sha256": design_sha,
         "packet_sha256": digest(raw),
         "reviewed_packet": raw.decode("utf-8"),
     }
-    return packet, handoff
+    return handoff
 
 
-def verify(args):
-    handoff_raw = args.handoff.read_bytes()
+def load_handoff(path, expected, developer):
+    handoff_raw = path.read_bytes()
     handoff = json.loads(handoff_raw.decode("utf-8-sig"))
-    if digest(handoff_raw) != args.expected:
+    if digest(handoff_raw) != expected:
         raise ValueError("handoff does not match the coordinator's fingerprint")
-    if not args.developer.strip() or args.developer == handoff["designer"]:
+    if not developer.strip() or developer == handoff["designer"]:
         raise ValueError("development needs a different agent session from design")
     raw = handoff["reviewed_packet"].encode("utf-8")
     packet = json.loads(raw.decode("utf-8-sig"))
     if digest(raw) != handoff["packet_sha256"] or digest(packet["design"].encode("utf-8")) != handoff["design_sha256"]:
         raise ValueError("reviewed design does not match the handoff")
-    return packet, {"designer": handoff["designer"], "developer": args.developer,
+    return handoff, raw, packet
+
+
+def verify(args):
+    handoff, _, packet = load_handoff(args.handoff, args.expected, args.developer)
+    task = handoff.get("task")
+    if task and args.task and args.task != task:
+        raise ValueError("task does not match the sealed handoff")
+    task = task or args.task
+    if task:
+        if args.project is None:
+            raise ValueError("provide --project for the sealed handoff's intake task")
+        checkpoint = read_checkpoint(task_directory(args.project, task))
+        validate_checkpoint(packet, checkpoint, complete=True)
+    return {"designer": handoff["designer"], "developer": args.developer,
                     "design_sha256": handoff["design_sha256"], "verdict": "ready"}
 
 
@@ -68,13 +86,10 @@ def main():
     check.add_argument("--expected", required=True, help="SHA-256 of the sealed handoff supplied by the coordinator")
     check.add_argument("--developer", required=True, help="actual development agent session or thread ID")
     args = cli.parse_args()
-    if (args.project is None) != (args.task is None):
-        cli.error("--project and --task must be supplied together")
+    if args.action == "seal" and (args.project is None) != (args.task is None):
+        cli.error("--project and --task must be supplied together when sealing")
     try:
-        packet, handoff = seal(args) if args.action == "seal" else verify(args)
-        if args.task:
-            checkpoint = read_checkpoint(task_directory(args.project, args.task))
-            validate_checkpoint(packet, checkpoint, complete=True)
+        handoff = seal(args) if args.action == "seal" else verify(args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(str(error), file=sys.stderr)
         return 1

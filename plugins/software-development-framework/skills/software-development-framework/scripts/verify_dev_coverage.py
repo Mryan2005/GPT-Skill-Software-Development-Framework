@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 from design_intake import read_checkpoint, task_directory
 from dev_snapshot import check_snapshot, snapshot_paths
+from prepare_dev_handoff import load_handoff
 from verify_design_receipts import validate_checkpoint
 
 
@@ -145,6 +146,9 @@ def main():
     cli.add_argument("--project", type=Path, required=True)
     cli.add_argument("--map", type=Path, required=True, help="JSON map from requirement IDs to JUnit selectors")
     cli.add_argument("--design", type=Path, help="approved design review packet with the original coverage map")
+    cli.add_argument("--handoff", type=Path, help="approved design-to-development handoff")
+    cli.add_argument("--handoff-sha256", help="handoff fingerprint supplied by the coordinator")
+    cli.add_argument("--developer", help="development agent thread ID for --handoff")
     cli.add_argument("--snapshot", action="append", default=[], help="project-relative source, fixture, or test file covered by this run")
     cli.add_argument("--task", help="existing Framework intake task UUID")
     cli.add_argument("--requirement", action="append", default=[], help="limit this check to a specific requirement ID")
@@ -153,23 +157,39 @@ def main():
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command or not any("{junit}" in argument for argument in command[1:]):
         cli.error("provide the project test command and its {junit} output argument after --")
-    if not args.task and not args.requirement:
-        cli.error("provide --task or the known --requirement IDs separately from the test map")
+    if args.handoff:
+        if args.design or not args.handoff_sha256 or not args.developer:
+            cli.error("--handoff requires --handoff-sha256 and --developer, and replaces --design")
+    elif args.handoff_sha256 or args.developer:
+        cli.error("--handoff-sha256 and --developer require --handoff")
     receipt = {"status": "incomplete", "test_exit_code": None, "requirements": {}}
     try:
         mapping = json.loads(args.map.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
         if not isinstance(mapping, dict):
             raise ValueError("expected a JSON acceptance map")
-        location = task_directory(args.project, args.task) if args.task else None
+        approved = None
+        design = None
+        task = args.task
+        if args.handoff:
+            handoff, design, approved = load_handoff(args.handoff, args.handoff_sha256, args.developer)
+            sealed_task = handoff.get("task")
+            if sealed_task and task and task != sealed_task:
+                raise ValueError("task does not match the sealed handoff")
+            task = sealed_task or task
+            receipt["handoff_sha256"] = args.handoff_sha256
+        elif args.design:
+            design = args.design.read_bytes()
+            approved = json.loads(design.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+        if not task and not args.requirement:
+            raise ValueError("provide --task or the known --requirement IDs separately from the test map")
+        location = task_directory(args.project, task) if task else None
         intake = read_checkpoint(location) if location else None
         if intake:
             receipt["task"] = intake["task"]
             receipt["intake_revision"] = intake["revision"]
         scope = requirement_scope(intake, set(args.requirement), mapping)
         approved_cases = None
-        if args.design:
-            design = args.design.read_bytes()
-            approved = json.loads(design.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+        if design is not None:
             if intake:
                 validate_approved_requirements(approved, intake, scope)
             approved_cases = expand_approved_cases(mapping, scope, approved)

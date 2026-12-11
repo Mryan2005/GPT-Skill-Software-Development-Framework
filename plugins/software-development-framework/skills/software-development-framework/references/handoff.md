@@ -22,4 +22,4 @@ python3 "$HANDOFF_SCRIPT" verify "$HANDOFF" \
   --expected "$HANDOFF_SHA256" --developer "$DEV_SESSION"
 ```
 
-有引导清单时，两条命令均在子命令之前传入 `--project <项目根目录> --task <任务UUID>`，以确认交接覆盖当前需求。设计稿、候审包或需求变更后，原先通过的审查不能放行新版本。开发会话记录 `design_sha256`，用交接包中的 `reviewed_packet` 作为验收所需的设计候审包。
+有引导清单时，封存前传入 `--project <项目根目录> --task <任务UUID>`。任务标识会随交接包一起封存。开发代理验证时在子命令前传入 `--project <项目根目录>`，程序按封存的标识读取最新需求。设计稿、候审包或需求变更后，原先通过的审查不能放行新版本。开发会话记录 `design_sha256`。验收时直接传入封存包：`verify_dev_coverage.py --project <根目录> --handoff <封存包> --handoff-sha256 <指纹> --developer <开发会话ID> …`。验收工具自动取用封存的设计和任务，从最新需求重新核对用例。

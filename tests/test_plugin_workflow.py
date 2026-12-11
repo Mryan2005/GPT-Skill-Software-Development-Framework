@@ -238,6 +238,77 @@ class WorkflowTests(unittest.TestCase):
             design.write_text(BEHAVIOR + "\nchanged", encoding="utf-8")
             self.assertNotEqual(self.run_script("prepare_dev_handoff.py", *seal).returncode, 0)
 
+    def test_bound_dev_handoff_rechecks_new_requirements_without_a_task_argument(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            env = {**os.environ, "CODEX_HOME": directory}
+            project = ("--project", directory)
+            intake = self.run_script("design_intake.py", *project, "new", env=env)
+            task = json.loads(intake.stdout)["task"]
+            original = {"source": "展示四项候选", "text": "上限为四项", "status": "confirmed"}
+            revision = self.run_script(
+                "design_intake.py", *project, "update", task, "0",
+                source=json.dumps([original]).encode(), env=env,
+            )
+            self.assertEqual(revision.returncode, 0, revision.stderr)
+            requirement = json.loads(revision.stdout)["items"][0]
+            design, packet, syntax, logic, handoff = (folder / name for name in
+                                                     ("design", "packet", "syntax", "logic", "handoff"))
+            design.write_text(BEHAVIOR, encoding="utf-8")
+            packet.write_text(json.dumps({
+                "design": BEHAVIOR, "requirements": [requirement],
+                "coverage": {"R001": {"tests": ["approved-case"]}},
+            }), encoding="utf-8")
+            design_hash = hashlib.sha256(design.read_bytes()).hexdigest()
+            syntax.write_text(json.dumps({
+                "verdict": "pass", "sha256": design_hash, "review_thread": "syntax-review",
+                "checks": {**CHECKS, "require_tests": True, "require_behavior": True},
+            }))
+            logic.write_text(json.dumps({
+                "verdict": "pass", "sha256": hashlib.sha256(packet.read_bytes()).hexdigest(),
+                "design_sha256": design_hash, "review_thread": "logic-review", "require_tests": True,
+            }))
+            sealed = self.run_script(
+                "prepare_dev_handoff.py", *project, "--task", task, "seal", str(design), str(packet),
+                str(syntax), str(logic), "--designer", "design-author", "--authorization-reference", "user request",
+                env=env,
+            )
+            self.assertEqual(sealed.returncode, 0, sealed.stderr)
+            self.assertEqual(json.loads(sealed.stdout)["task"], task)
+            handoff.write_bytes(sealed.stdout)
+            args = ("verify", str(handoff), "--expected", hashlib.sha256(sealed.stdout).hexdigest(),
+                    "--developer", "dev-author")
+            self.assertIn(b"provide --project", self.run_script("prepare_dev_handoff.py", *args, env=env).stderr)
+            self.assertEqual(self.run_script("prepare_dev_handoff.py", *project, *args, env=env).returncode, 0)
+            mapping = folder / "mapping"
+            mapping.write_text(json.dumps({"R001": {"approved-case": ["valid"]}}))
+            run_test = (
+                "import pathlib,sys;"
+                "pathlib.Path(sys.argv[1]).write_text('<testsuite><testcase name=\"valid\"/></testsuite>')"
+            )
+            replay = (
+                *project, "--map", str(mapping), "--handoff", str(handoff),
+                "--handoff-sha256", hashlib.sha256(sealed.stdout).hexdigest(),
+                "--developer", "dev-author", "--", sys.executable, "-c", run_test, "{junit}",
+            )
+            fresh = self.run_script("verify_dev_coverage.py", *replay, env=env)
+            self.assertEqual(fresh.returncode, 0, fresh.stderr)
+            self.assertEqual(json.loads(fresh.stdout)["task"], task)
+            changed = {**requirement, "source": "展示两项候选", "text": "上限为两项"}
+            revision = self.run_script(
+                "design_intake.py", *project, "update", task, "1",
+                source=json.dumps([changed]).encode(), env=env,
+            )
+            self.assertEqual(revision.returncode, 0, revision.stderr)
+            rejected = self.run_script("prepare_dev_handoff.py", *project, *args, env=env)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertIn(b"reviewed requirement differs from the current checkpoint", rejected.stderr)
+            stale_run = self.run_script("verify_dev_coverage.py", *replay, env=env)
+            self.assertEqual(stale_run.returncode, 1)
+            stale = json.loads(stale_run.stdout)
+            self.assertIsNone(stale["test_exit_code"])
+            self.assertIn("reviewed requirement differs from the current checkpoint", stale["diagnostic"])
+
     def test_detailed_logic_review_rejects_unmapped_requirement_even_with_other_tests(self):
         candidate = {
             "design": BEHAVIOR + "\n核对标题和完整的范围。\n",

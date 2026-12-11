@@ -18,7 +18,7 @@
 {"R001":["tests.test_orders.TestCheckout#test_declined_payment_keeps_cart","tests.test_orders.TestCheckout#test_checkout_success"]}
 ```
 
-有已批准的设计时，传入 `--design <批准的候审包>`，映射改用「需求 ID → 设计验收用例 ID → 运行器选择器」。例如 `{"R001":{"declined_payment_keeps_cart":["tests.test_orders.TestCheckout#test_declined_payment_keeps_cart"]}}`。漏掉的设计用例单独显示，整项需求保留为未验证。
+来自两代理交接的任务按[交接说明](handoff.md)传入 `--handoff`，已有单独获批的设计可传入 `--design <批准的候审包>`。映射改用「需求 ID → 设计验收用例 ID → 运行器选择器」。例如 `{"R001":{"declined_payment_keeps_cart":["tests.test_orders.TestCheckout#test_declined_payment_keeps_cart"]}}`。漏掉的设计用例单独显示，整项需求保留为未验证。
 
 下例以 pytest 为例，`CHECKER` 是当前 Skill 中的 `verify_dev_coverage.py`。工具直接以参数数组执行已选定的项目命令，将 `{junit}` 替换为本轮的临时报告路径，并输出 JSON 汇总。
 
