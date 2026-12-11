@@ -263,6 +263,33 @@ class DesignSyntaxTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_ui_position_action_and_style_slots(self):
+        result = self.check(
+            '<区域 在[相对] [] [] title="在[文字] [这里没有动作] [不是类]">'
+            '<表单 在[绝对 x为-1rem，y为0] '
+            '[提交时调用 Orders.save，传输到 /orders?sort=id&view=list，提交方式 post] '
+            '[order-form compact 位于]>'
+            '<按钮 在[正常流] [] [primary] 类型="提交">保存</按钮>'
+            '</表单></区域>',
+            "ui",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ui_slots_share_the_html_validation_rules(self):
+        for markup, message in (
+            ('<表单 在[相对] [提交时调用 save]></表单>', "在[位置] [动作] [样式]"),
+            ('<表单 在[相对 x为坏值，y为1px] [] []></表单>', "position must be"),
+            ('<表单 在[绝对] [] []></表单>', "positioned ancestor"),
+            ('<表单 在[相对] [提交时调用 save()] []></表单>', "behavior reference"),
+            ('<表单 在[相对] [提交时调用 save，] []></表单>', "expected an event reference"),
+            ('<表单 在[相对] [传输到 /orders] [] action="/other"></表单>', "duplicate attribute action"),
+            ('<表单 在[相对] [] [a b] class="c"></表单>', "duplicate attribute class"),
+        ):
+            with self.subTest(markup=markup):
+                result = self.check(markup, "ui")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+
     def test_ui_rejects_invalid_or_duplicate_chinese_attributes(self):
         for markup, message in (
             ('<表单 关联的函数="save()"></表单>', "behavior reference"),

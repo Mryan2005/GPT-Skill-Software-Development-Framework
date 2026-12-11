@@ -39,7 +39,7 @@ cp -R software-development-framework agent-rules /path/to/project/.agents/skills
 
 在项目中打开 Codex，调用 `$software-development-framework` 进入开发工作流。常用命令、界面与验收配对示例可在 [Wiki 使用示例](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Examples) 中查看。
 
-详细设计可使用自然语言夹写代码、HTML 风格的界面语句、SQL、信号量与测试验收语句。伪代码和源码骨架保存前须通过独立语法审查。[设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) · [独立语法审查](software-development-framework/references/syntax-review.md)
+详细设计可使用自然语言夹写代码、按位置／动作／样式编写的界面语句、SQL、信号量与测试验收语句。伪代码和源码骨架保存前须通过独立语法审查。[设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) · [独立语法审查](software-development-framework/references/syntax-review.md)
 
 ## 给项目里的 Agent 立规矩
 

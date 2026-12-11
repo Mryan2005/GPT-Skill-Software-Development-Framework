@@ -2,6 +2,26 @@
 
 用 `ui` 围栏编写 HTML 风格的页面片段。HTML 标签表达区域、控件和阅读顺序，短属性表达布局与事件接线。按项目已有的组件、视觉规范和 CSS 约定生成源码骨架。Wish 草案可先确定结构，详细设计再补齐行为和验收。
 
+## 推荐写法：位置、动作、样式
+
+标签内按 `在[位置] [动作] [绑定的样式]` 的顺序写。三个方括号都保留，暂时不写的一项用 `[]`。
+
+```ui
+<表单 在[相对 x为1px，y为1px] [提交时调用 filter_orders，传输到 /orders，提交方式 get] [order-form compact]>
+    <标签 对应控件="order-query">订单编号</标签>
+    <输入框 标识="order-query" 名称="query" 类型="搜索">
+    <按钮 在[正常流] [] [primary] 类型="提交">筛选</按钮>
+</表单>
+```
+
+| 段 | 写法与映射 |
+| --- | --- |
+| 位置 | `在[正常流]`、`在[相对]`、`在[绝对]`，或 `在[相对 x为1px，y为1px]`。坐标分别映射到 CSS `left`、`top`。绝对定位仍需参照容器。 |
+| 动作 | 多项用中文逗号分隔，例如 `[提交时调用 filter_orders，传输到 /orders，提交方式 get]`。事件引用既有行为函数，地址和方法映射到表单的 `action` 和 `method`。 |
+| 样式 | `[order-form compact]` 对应 `class="order-form compact"`。用空格分隔多个 CSS 类名。 |
+
+动作可用 `提交时调用`、`点击时调用`、`输入时调用`、`改变时调用`、`按键时调用`、`聚焦时调用` 和 `失焦时调用`。每项后写函数名。表单还可以写 `传输到 <地址>` 和 `提交方式 <方法>`。三段式可以和 `类型="提交"` 等属性混用，同一属性只声明一次。
+
 ## 结构与布局
 
 可用常见的 HTML 语义标签，例如 `main`、`section`、`form`、`label`、`input`、`button`、`ul`、`li` 和 `table`。为表单控件提供标签，为状态区域写清呈现条件。
@@ -52,11 +72,11 @@
 ```ui
 <main id="orders" data-stack="column" data-gap="12px">
     <section class="results-card" data-layout="relative">
-        <form data-stack="row" data-gap="8px" data-on-submit="filter_orders">
+        <表单 在[正常流] [提交时调用 filter_orders] [order-form] data-stack="row" data-gap="8px">
             <label for="order-query">订单编号</label>
             <input id="order-query" name="query" type="search">
             <button type="submit">筛选</button>
-        </form>
+        </表单>
         <p id="result-count" role="status" data-layout="absolute" data-top="8px" data-right="8px">
             0 条
         </p>

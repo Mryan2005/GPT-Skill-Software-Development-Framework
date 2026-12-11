@@ -1,6 +1,7 @@
 """Validate the Framework's low-code HTML layout notation."""
 
 from dataclasses import dataclass
+from html import escape
 from html.parser import HTMLParser
 import re
 
@@ -55,10 +56,85 @@ TAG_TOKEN = re.compile(
     r'''(?P<tail>(?:"[^"]*"|'[^']*'|[^<>"'])*)>'''
 )
 TAG_TAIL_PART = re.compile(r'''"[^"]*"|'[^']*'|[^"']+''')
-POSITION_PHRASE = re.compile(
-    rf"(?<!\S)位于\s*(?P<mode>相对|绝对)\s*x\s*为\s*(?P<x>-?{LENGTH.pattern})"
-    rf"\s*[，,]\s*(?P=mode)\s*y\s*为\s*(?P<y>-?{LENGTH.pattern})\s*(?:的)?地方(?=\s|/|$)"
+COORDINATES = (
+    rf"(?P<mode>相对|绝对)\s*x\s*为\s*(?P<x>-?{LENGTH.pattern})"
+    rf"\s*[，,]\s*(?:(?P=mode)\s*)?y\s*为\s*(?P<y>-?{LENGTH.pattern})"
 )
+POSITION_PHRASE = re.compile(rf"(?<!\S)位于\s*{COORDINATES}\s*(?:的)?地方(?=\s|/|$)")
+POSITION_SLOT = re.compile(COORDINATES)
+UI_SLOTS = re.compile(
+    r"(?<!\S)在\s*\[(?P<position>[^\[\]]*)\]\s+"
+    r"\[(?P<actions>[^\[\]]*)\]\s+\[(?P<styles>[^\[\]]*)\](?=\s|/|$)"
+)
+SLOT_ACTIONS = {
+    "提交时调用": "data-on-submit",
+    "点击时调用": "data-on-click",
+    "输入时调用": "data-on-input",
+    "改变时调用": "data-on-change",
+    "按键时调用": "data-on-keydown",
+    "聚焦时调用": "data-on-focus",
+    "失焦时调用": "data-on-blur",
+    "传输到": "action",
+    "提交方式": "method",
+}
+
+
+def position_attributes(match):
+    layout = VALUE_ALIASES["data-layout"][match["mode"]]
+    return [("data-layout", layout), ("data-left", match["x"]), ("data-top", match["y"])]
+
+
+def render_attributes(attributes, original):
+    rendered = " ".join(f'{name}="{escape(value, quote=True)}"' for name, value in attributes)
+    return rendered + "\n" * original.count("\n")
+
+
+def expand_slots(match):
+    attributes = []
+    position = match["position"].strip()
+    if position in VALUE_ALIASES["data-layout"]:
+        attributes.append(("data-layout", VALUE_ALIASES["data-layout"][position]))
+    elif position:
+        coordinates = POSITION_SLOT.fullmatch(position)
+        if not coordinates:
+            raise SyntaxError("position must be 正常流、相对、绝对 or 相对/绝对 x为<长度>，y为<长度>")
+        attributes.extend(position_attributes(coordinates))
+
+    actions = match["actions"].strip()
+    if actions:
+        for clause in actions.split("，"):
+            words = clause.split()
+            if len(words) != 2 or words[0] not in SLOT_ACTIONS:
+                raise SyntaxError("expected an event reference, 传输到 <地址>, or 提交方式 <方法>")
+            kind, value = words
+            attributes.append((SLOT_ACTIONS[kind], value))
+
+    styles = match["styles"].split()
+    if styles:
+        attributes.append(("class", " ".join(styles)))
+    return render_attributes(attributes, match.group())
+
+
+def expand_position_phrases(part):
+    if re.search(r"(?<!\S)在\s*\[", part):
+        raise SyntaxError("expected 在[位置] [动作] [样式]")
+    part = POSITION_PHRASE.sub(
+        lambda phrase: render_attributes(position_attributes(phrase), phrase.group()), part
+    )
+    if re.search(r"(?<!\S)位于", part):
+        raise SyntaxError("expected 位于相对x为<长度>，相对y为<长度>地方 or the same form with 绝对")
+    return part
+
+
+def expand_ui_phrases(part):
+    output = []
+    start = 0
+    for match in UI_SLOTS.finditer(part):
+        output.append(expand_position_phrases(part[start:match.start()]))
+        output.append(expand_slots(match))
+        start = match.end()
+    output.append(expand_position_phrases(part[start:]))
+    return "".join(output)
 
 
 @dataclass
@@ -178,26 +254,16 @@ def validate_ui(text):
             line = text.count("\n", 0, match.start()) + 1
             raise SyntaxError(f"unsupported UI tag <{name}>", ("", line, 1, ""))
 
-        def expand_position(phrase):
-            layout = VALUE_ALIASES["data-layout"][phrase["mode"]]
-            attributes = (
-                f'data-layout="{layout}" data-left="{phrase["x"]}" data-top="{phrase["y"]}"'
-            )
-            return attributes + "\n" * phrase.group().count("\n")
-
         parts = []
         for part in TAG_TAIL_PART.findall(match["tail"]):
             if part.startswith(('"', "'")):
                 parts.append(part)
                 continue
-            part = POSITION_PHRASE.sub(expand_position, part)
-            if re.search(r"(?<!\S)位于", part):
+            try:
+                parts.append(expand_ui_phrases(part))
+            except SyntaxError as error:
                 line = text.count("\n", 0, match.start()) + 1
-                raise SyntaxError(
-                    "expected 位于相对x为<长度>，相对y为<长度>地方 or the same form with 绝对",
-                    ("", line, 1, ""),
-                )
-            parts.append(part)
+                raise SyntaxError(error.msg, ("", line, 1, "")) from error
         return f"{match['prefix']}{TAG_ALIASES.get(name, name)}{''.join(parts)}>"
 
     parser = UiParser()
