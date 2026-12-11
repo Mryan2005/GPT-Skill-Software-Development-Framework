@@ -55,6 +55,24 @@ cp -R software-development-framework agent-rules /path/to/project/.agents/skills
 
 用 `$agent-rules` 制定、更新或审查共享规则。项目通用规则写入生效的 `AGENTS.md`，目录或角色专属规则放到对应位置。例如 `$agent-rules 给所有项目 Agent 加一条规则，修改 API 路由后必须运行 API 测试并记录结果`。独立语法审查继续使用专属配置和隔离会话。[Agent 规则 Skill](agent-rules/SKILL.md)
 
+## Wiki 文档
+
+[`wiki/`](wiki) 是 [项目 Wiki](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki) 的 Git 子模块。主仓库记录对应的 Wiki 提交。
+
+首次克隆时一并检出文档：
+
+```sh
+git clone --recurse-submodules https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework.git
+```
+
+已克隆主仓库时，在仓库根目录运行：
+
+```sh
+git submodule update --init wiki
+```
+
+需要升级主仓库记录的 Wiki 版本时，运行 `git submodule update --remote wiki`，检查新的文档提交并提交更新后的 `wiki` 引用。
+
 ## 许可
 
 本仓库以 **GNU Affero General Public License v3.0 only** 发布。SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)。
