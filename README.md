@@ -15,12 +15,13 @@
 
 ## 安装
 
-把仓库中的 `software-development-framework/` 目录完整复制到项目的 `.agents/skills/`，保留 `SKILL.md` 和 `references/` 的相对位置。
+把仓库中的 `software-development-framework/` 和 `agent-rules/` 目录完整复制到项目的 `.agents/skills/`，保留各 Skill 内的相对位置。
 
 ```sh
 git clone https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework.git
 mkdir -p /path/to/project/.agents/skills
-cp -R GPT-Skill-Software-Development-Framework/software-development-framework /path/to/project/.agents/skills/
+cd GPT-Skill-Software-Development-Framework
+cp -R software-development-framework agent-rules /path/to/project/.agents/skills/
 ```
 
 在项目中打开 Codex，显式调用 `$software-development-framework` 即可使用。下列斜杠写法是 Skill 识别的提示词，和自然语言可以配合使用。
@@ -45,6 +46,10 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 互斥设计支持 `P/V`、`wait/signal` 和中文信号量语句，纳入保存前语法检查。[信号量互斥与源码示例](software-development-framework/references/design-semaphore.md)
 
 详细设计的验收也用同一套伪代码编写。`test` 块描述准备、执行和断言，保存检查验证结构，开发阶段据此生成并运行目标项目的测试。[测试语法与示例](software-development-framework/references/design-acceptance.md)
+
+## 给项目里的 Agent 立规矩
+
+用 `$agent-rules` 制定、更新或审查共享规则。项目通用规则写入生效的 `AGENTS.md`，目录或角色专属规则放到对应位置。例如 `$agent-rules 给所有项目 Agent 加一条规则，修改 API 路由后必须运行 API 测试并记录结果`。独立语法审查继续使用专属配置和隔离会话。[Agent 规则 Skill](agent-rules/SKILL.md)
 
 ## 许可
 
