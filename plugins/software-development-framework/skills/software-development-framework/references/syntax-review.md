@@ -48,4 +48,6 @@ Python 3.10 或以上可运行入口。处理 SQL 时从安装后的 Skill 目�
 
 在普通模式下，用项目外的临时区准备候审包和 JSON 回执，并从同一候审副本执行检查。写入项目之前，运行 `verify_design_receipts.py <候审包> <逻辑回执> <语法回执> --project <项目根目录> --task <任务UUID> --format markdown --require-tests --require-behavior -`，将待保存 Markdown 的确切字节传给 stdin。工具同时读取最新版的引导记录，拒绝已修改的条目。完整交付也会拒绝缺失条目。没有行为或验收的概念草案使用与语法检查相同的参数。提前保存独立小节时使用 `--scope section`，以当前记录核对该小节引用的需求。退出码为 0 才允许落盘。保存后回读核对同一份内容。
 
-项目有独立 Python、SQL 或其他支持的源码骨架时，可在逻辑候审包内用 `artifacts` 对象映射原型标识到源码全文。骨架接受对应格式的语法审查，用同一验证命令加 `--artifact <原型标识>`，并传入对应的 `--format` 与适用的 `--dialect` 检查。独立 Python 和 SQL 文件的语法回执使用该语言参数，沿用详细设计的逻辑回执其回执和字节。使用项目原生工具的其他源语言同时核对检查命令、结果与候审骨架指纹。带 `no-save` 时在回复中交付结果，跳过保存步骤。
+有独立源码骨架时，在逻辑候审包内用 `artifacts` 将原型标识映射到源码全文。Python 与 SQL 骨架用 `review_design_syntax.py` 的对应 `--format` 检查，SQL 按项目约定指定 `--dialect`。其他语言通过 `check_native_skeleton.py <候审文件> -- <项目语法检查命令> {source}` 运行实际的解析器或编译器。`{source}` 由工具替换为候审文件的绝对路径，检查前后都会核对文件指纹。
+
+保存详细设计时，用 `--artifact-receipts <JSON>` 提供所有外部骨架的回执。JSON 的键与 `artifacts` 相同，值为相应检查工具输出的完整回执对象。单独保存某个骨架时，用同一验证命令加 `--artifact <原型标识>`，传入它的回执和待写入的确切字节。项目原生检查用 `--format native`，其他格式沿用审查时的 `--format` 与 `--dialect`。带 `no-save` 时在回复中交付结果，跳过保存步骤。

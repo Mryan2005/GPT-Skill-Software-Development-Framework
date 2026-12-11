@@ -285,6 +285,68 @@ class WorkflowTests(unittest.TestCase):
             design.write_text(BEHAVIOR + "\nchanged", encoding="utf-8")
             self.assertNotEqual(self.run_script("prepare_dev_handoff.py", *seal).returncode, 0)
 
+    def test_external_skeletons_need_receipts_for_the_exact_reviewed_sources(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            design, packet, syntax, logic, bundle, saved = (folder / name for name in
+                                                            ("design", "packet", "syntax", "logic", "proof", "handoff"))
+            python = "def submit():\n    raise NotImplementedError\n"
+            native = "class Form {}\n"
+            design.write_text(BEHAVIOR, encoding="utf-8")
+            packet.write_text(json.dumps({"design": BEHAVIOR, "artifacts": {"form.py": python, "Form.java": native}}))
+            design_hash = hashlib.sha256(design.read_bytes()).hexdigest()
+            syntax.write_text(json.dumps({"verdict": "pass", "sha256": design_hash, "review_thread": "design-syntax",
+                                          "checks": {**CHECKS, "require_tests": True, "require_behavior": True}}))
+            logic.write_text(json.dumps({"verdict": "pass", "require_tests": True, "design_sha256": design_hash,
+                                         "sha256": hashlib.sha256(packet.read_bytes()).hexdigest(),
+                                         "review_thread": "logic-reviewer"}))
+            source = folder / "Form.java"
+            source.write_text(native, encoding="utf-8")
+            command = (sys.executable, "-c", "import pathlib,sys; assert pathlib.Path(sys.argv[1]).read_text()",
+                       "{source}")
+            checked = self.run_script("check_native_skeleton.py", str(source), "--", *command)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            python_receipt = {"verdict": "pass", "sha256": hashlib.sha256(python.encode()).hexdigest(),
+                              "checks": {**CHECKS, "format": "python"}, "review_thread": "source-syntax"}
+            receipts = {"form.py": python_receipt, "Form.java": json.loads(checked.stdout)}
+            seal = ("seal", str(design), str(packet), str(syntax), str(logic),
+                    "--designer", "designer", "--authorization-reference", "user request")
+            save = (str(packet), str(logic), str(syntax), "--require-tests", "--require-behavior", str(design))
+            for tool, args in (("prepare_dev_handoff.py", seal), ("verify_design_receipts.py", save)):
+                with self.subTest(tool=tool):
+                    missing = self.run_script(tool, *args)
+                    self.assertIn(b"missing syntax receipts", missing.stderr)
+                    bundle.write_text(json.dumps({**receipts, "form.py": {**python_receipt, "sha256": "stale"}}))
+                    stale = self.run_script(tool, *args, "--artifact-receipts", str(bundle))
+                    self.assertIn(b"reviewed skeleton bytes", stale.stderr)
+                    bundle.write_text(json.dumps({**receipts, "form.py": {**python_receipt, "checks": CHECKS}}))
+                    wrong_format = self.run_script(tool, *args, "--artifact-receipts", str(bundle))
+                    self.assertIn(b"source format", wrong_format.stderr)
+                    bundle.write_text(json.dumps(receipts))
+                    valid = self.run_script(tool, *args, "--artifact-receipts", str(bundle))
+                    self.assertEqual(valid.returncode, 0, valid.stderr)
+                    if tool == "prepare_dev_handoff.py":
+                        saved.write_bytes(valid.stdout)
+            verified = self.run_script("prepare_dev_handoff.py", "verify", str(saved), "--expected",
+                                       hashlib.sha256(saved.read_bytes()).hexdigest(), "--developer", "developer")
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            handoff = json.loads(saved.read_bytes())
+            handoff["artifact_receipts"]["Form.java"]["exit_code"] = 1
+            saved.write_text(json.dumps(handoff))
+            rejected = self.run_script("prepare_dev_handoff.py", "verify", str(saved), "--expected",
+                                       hashlib.sha256(saved.read_bytes()).hexdigest(), "--developer", "developer")
+            self.assertIn(b"successful check", rejected.stderr)
+
+    def test_native_syntax_receipt_rejects_a_changed_candidate(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "Form.java"
+            source.write_text("class Form {}\n", encoding="utf-8")
+            check = "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('class Different {}')"
+            result = self.run_script("check_native_skeleton.py", str(source), "--", sys.executable,
+                                     "-c", check, "{source}")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("candidate source changed", json.loads(result.stdout)["diagnostic"])
+
     def test_bound_dev_handoff_rechecks_new_requirements_without_a_task_argument(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)

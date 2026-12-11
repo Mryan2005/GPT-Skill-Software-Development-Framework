@@ -22,4 +22,6 @@ python3 "$HANDOFF_SCRIPT" verify "$HANDOFF" \
   --expected "$HANDOFF_SHA256" --developer "$DEV_SESSION"
 ```
 
+候审包含独立骨架时，封存命令同时传入 [骨架语法回执](syntax-review.md#保存前核对回执) `--artifact-receipts <JSON>`。开发会话从已核验的交接包读取原型文本。原型文件改动后，按更新后的内容重新检查并封存。
+
 有引导清单时，封存前传入 `--project <项目根目录> --task <任务UUID>`。任务标识会随交接包一起封存。开发代理验证时在子命令前传入 `--project <项目根目录>`，程序按封存的标识读取最新需求。设计稿、候审包或需求变更后，原先通过的审查不能放行新版本。开发会话记录 `design_sha256`。验收时直接传入封存包：`verify_dev_coverage.py --project <根目录> --handoff <封存包> --handoff-sha256 <指纹> --developer <开发会话ID> …`。验收工具自动取用封存的设计和任务，从最新需求重新核对用例。

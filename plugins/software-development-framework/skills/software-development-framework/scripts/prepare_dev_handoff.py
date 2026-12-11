@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from design_intake import read_checkpoint, task_directory
-from verify_design_receipts import digest, validate_checkpoint, verify_design_evidence
+from verify_design_receipts import digest, validate_checkpoint, verify_artifact_receipts, verify_design_evidence
 
 
 DETAIL_CHECKS = {"format": "markdown", "dialect": None, "require_tests": True, "require_behavior": True}
@@ -21,7 +21,9 @@ def seal(args):
     raw = args.packet.read_bytes()
     packet = json.loads(raw.decode("utf-8-sig"))
     syntax, logic = read_json(args.syntax), read_json(args.logic)
-    design_sha = verify_design_evidence(raw, packet, logic, syntax, args.design.read_bytes(), DETAIL_CHECKS)
+    artifacts = read_json(args.artifact_receipts) if args.artifact_receipts else None
+    design_sha = verify_design_evidence(raw, packet, logic, syntax, args.design.read_bytes(), DETAIL_CHECKS,
+                                        artifact_receipts=artifacts, author=args.designer)
     if not args.designer.strip() or not args.authorization_reference.strip():
         raise ValueError("record the designer and the project's development authorization reference")
     if len({args.designer, syntax["review_thread"], logic["review_thread"]}) != 3:
@@ -37,6 +39,8 @@ def seal(args):
         "packet_sha256": digest(raw),
         "reviewed_packet": raw.decode("utf-8"),
     }
+    if artifacts:
+        handoff["artifact_receipts"] = artifacts
     return handoff
 
 
@@ -51,6 +55,7 @@ def load_handoff(path, expected, developer):
     packet = json.loads(raw.decode("utf-8-sig"))
     if digest(raw) != handoff["packet_sha256"] or digest(packet["design"].encode("utf-8")) != handoff["design_sha256"]:
         raise ValueError("reviewed design does not match the handoff")
+    verify_artifact_receipts(packet, handoff.get("artifact_receipts"), author=handoff["designer"])
     return handoff, raw, packet
 
 
@@ -81,6 +86,7 @@ def main():
     create.add_argument("logic", type=Path)
     create.add_argument("--designer", required=True, help="actual design agent session or thread ID")
     create.add_argument("--authorization-reference", required=True, help="reference to approval or authorized combined request")
+    create.add_argument("--artifact-receipts", type=Path, help="JSON map from external skeleton IDs to their syntax receipts")
     check = actions.add_parser("verify")
     check.add_argument("handoff", type=Path)
     check.add_argument("--expected", required=True, help="SHA-256 of the sealed handoff supplied by the coordinator")
