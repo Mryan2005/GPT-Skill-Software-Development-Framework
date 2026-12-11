@@ -12,13 +12,11 @@ import sys
 import tokenize
 
 from design_sql import check_inline_sql, validate_sql, validate_sql_like
-from design_tests import TEST_PREFIX, normalize_test_line, validate_test_cases
+from design_tests import GOTO, LABEL, TEST_PREFIX, flow_marker, normalize_test_line, validate_test_cases
 from design_ui import validate_ui
 from design_uml import validate_uml
 
 
-LABEL = "_framework_syntax_label"
-GOTO = "_framework_syntax_goto"
 IDENTIFIER = r"[^\W\d]\w*"
 CONTROL = re.compile(r"^(?:goto|label)\b")
 CHINESE_JUMP = re.compile(rf"^(?:(如果.+?)[，,]\s*)?跳到\s+({IDENTIFIER})[。.]?$")
@@ -101,6 +99,10 @@ def normalize_line(body):
             raise SyntaxError("invalid import statement")
     jump = CHINESE_JUMP.fullmatch(body)
     if jump:
+        if jump[1]:
+            inline = re.match(r"如果\s*`([^`]+)`\s*[，,]", original)
+            condition = inline[1].strip() if inline else "_framework_business_condition"
+            return f"if ({condition}): {GOTO}({jump[2]!r})"
         body = f"goto {jump[2]}"
     elif body.startswith("跳到") or (body.startswith("如果") and re.search(r"[，,]\s*跳到", body)):
         raise SyntaxError("expected 跳到 <label>")
@@ -132,12 +134,6 @@ def normalize_line(body):
     return "_framework_business_statement"
 
 
-def marker(node, name):
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name:
-        return node.args[0].value
-    return None
-
-
 def validate_jumps(tree):
     labels = {}
     jumps = []
@@ -146,14 +142,14 @@ def validate_jumps(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             function = node if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
             scopes = protected = ()
-        if isinstance(node, ast.If) and (name := marker(node.test, LABEL)) is not None:
+        if isinstance(node, ast.If) and (name := flow_marker(node.test, LABEL)) is not None:
             if function is None:
                 raise SyntaxError("label must be inside a function", ("", node.lineno, 1, ""))
             key = function, name
             if key in labels:
                 raise SyntaxError(f"duplicate label {name}", ("", node.lineno, 1, ""))
             labels[key] = scopes, protected
-        if isinstance(node, ast.Expr) and (name := marker(node.value, GOTO)) is not None:
+        if isinstance(node, ast.Expr) and (name := flow_marker(node.value, GOTO)) is not None:
             if function is None:
                 raise SyntaxError("goto must be inside a function", ("", node.lineno, 1, ""))
             jumps.append((function, name, scopes, protected, node.lineno))

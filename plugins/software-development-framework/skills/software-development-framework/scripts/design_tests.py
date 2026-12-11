@@ -8,6 +8,8 @@ import re
 
 TEST_PREFIX = "_framework_case_"
 PHASE_PREFIX = "_framework_phase_"
+LABEL = "_framework_syntax_label"
+GOTO = "_framework_syntax_goto"
 HEADER = re.compile(r"^(?:test|测试)\s+([^\W\d]\w*)[:：]$")
 INLINE_ASSERTION = re.compile(r"^验证\s*`([^`]+)`\s*[。.]?$")
 PHASES = {
@@ -56,6 +58,14 @@ def phase_name(node):
     return None
 
 
+def flow_marker(node, name):
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+            and len(node.args) == 1 and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)):
+        return node.args[0].value
+    return None
+
+
 def constant_truth(expression):
     """Return the truth of simple expressions that need no project state."""
     if isinstance(expression, ast.Constant):
@@ -87,14 +97,47 @@ def constant_truth(expression):
     return None
 
 
+def branch_truth(statement):
+    if isinstance(statement, ast.If) and flow_marker(statement.test, LABEL) is not None:
+        return True
+    return constant_truth(statement.test)
+
+
+def unconditional_jump(statement):
+    if isinstance(statement, ast.Expr):
+        return flow_marker(statement.value, GOTO)
+    if isinstance(statement, ast.If):
+        known = branch_truth(statement)
+        if known is not None:
+            branch = statement.body if known else statement.orelse
+            if len(branch) == 1:
+                return unconditional_jump(branch[0])
+    return None
+
+
+def sequential_statements(statements):
+    labels = {name: index for index, statement in enumerate(statements)
+              if isinstance(statement, ast.If) and (name := flow_marker(statement.test, LABEL)) is not None}
+    resume_at = 0
+    for index, statement in enumerate(statements):
+        if index < resume_at:
+            continue
+        if (target := labels.get(unconditional_jump(statement), -1)) > index:
+            resume_at = target
+        else:
+            yield statement
+
+
 def block_exits(statements, exits):
-    for statement in statements:
+    for statement in sequential_statements(statements):
+        if unconditional_jump(statement) is not None:
+            return False
         if isinstance(statement, exits):
             return True
         if isinstance(statement, ast.Assert) and constant_truth(statement.test) is False:
             return True
         if isinstance(statement, ast.If):
-            known = constant_truth(statement.test)
+            known = branch_truth(statement)
             if ((known is False or block_exits(statement.body, exits))
                     and (known is True or block_exits(statement.orelse, exits))):
                 return True
@@ -102,10 +145,10 @@ def block_exits(statements, exits):
 
 
 def phase_statements(statements, *, guarded=False):
-    for statement in statements:
+    for statement in sequential_statements(statements):
         yield statement, guarded
         if isinstance(statement, (ast.If, ast.While)):
-            known = constant_truth(statement.test)
+            known = branch_truth(statement)
             if known is not False:
                 yield from phase_statements(statement.body, guarded=guarded or known is None)
             if known is not True:
@@ -131,12 +174,14 @@ def concrete_assertion(statement, guarded):
 
 def concrete_action(statement):
     if isinstance(statement, (ast.If, ast.While)):
-        return constant_truth(statement.test) is None and any(
+        return branch_truth(statement) is None and any(
             isinstance(node, ast.Call) for node in ast.walk(statement.test)
         )
     if isinstance(statement, (ast.Pass, *DEFINITIONS)):
         return False
-    return not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant))
+    return not (isinstance(statement, ast.Expr) and (
+        isinstance(statement.value, ast.Constant) or flow_marker(statement.value, GOTO) is not None
+    ))
 
 
 def validate_test_cases(tree):

@@ -99,6 +99,11 @@ class WorkflowTests(unittest.TestCase):
             "dead action": ("        if False:\n            result = reserve()", observe, "needs an action"),
             "early exit": (reserve, "        if 2 < 4:\n            return\n" + observe, "reachable"),
             "unconditional failure": (reserve, "        assert False\n" + observe, "reachable"),
+            "goto skips assertion": (reserve, f"        goto done\n{observe}\n        label done:\n            pass", "reachable"),
+            "goto skips action": (f"        跳到 done。\n{reserve}\n        label done:\n            pass", observe, "needs an action"),
+            "true conditional goto": (reserve, f"        如果 `True`，跳到 done。\n{observe}\n        label done:\n            pass", "reachable"),
+            "false conditional goto": (reserve, f"        如果 `False`，跳到 done。\n{observe}\n        label done:\n            pass", None),
+            "goto bypasses early exit": ("        goto run\n        return\n        label run:\n            result = reserve()", observe, None),
         }
         for label, (action, assertion, diagnostic) in variants.items():
             with self.subTest(label=label):
