@@ -92,8 +92,8 @@ def expand_approved_cases(mapping, scope, approved):
     return result
 
 
-def read_results(path):
-    root = ElementTree.parse(path).getroot()
+def read_results(report):
+    root = ElementTree.fromstring(report)
     if root.tag.rsplit("}", 1)[-1] not in {"testsuites", "testsuite"}:
         raise ValueError("expected a JUnit testsuite or testsuites report")
     results = {}
@@ -106,14 +106,19 @@ def read_results(path):
         namespace = testcase.get("classname")
         key = f"{namespace}#{testcase.get('name')}" if namespace else testcase.get("name")
         children = {child.tag.rsplit("}", 1)[-1] for child in testcase}
-        if {"failure", "error"} & children:
+        status_attr = testcase.get("status", "").strip().lower()
+        result_attr = testcase.get("result", "").strip().lower()
+        attributes = {status_attr, result_attr}
+        if {"failure", "error"} & children or attributes & {"fail", "failed", "failure", "error"}:
             status = "failed"
             suite_failed = True
-        elif ("skipped" in children or testcase.get("status") in {"notrun", "skipped", "disabled"}
-              or testcase.get("result") in {"suppressed", "skipped"}):
+        elif "skipped" in children or attributes & {"notrun", "not_run", "skipped", "disabled", "suppressed"}:
             status = "skipped"
-        else:
+        elif (status_attr in {"", "run", "passed", "pass", "success"}
+              and result_attr in {"", "completed", "passed", "pass", "success"}):
             status = "passed"
+        else:
+            status = "unverified"
         results[key] = status if key not in results else "ambiguous"
     return results, suite_failed
 
@@ -210,7 +215,9 @@ def main():
             process = subprocess.run(invoked, cwd=args.project, stdout=sys.stderr, check=False)
             receipt["test_exit_code"] = process.returncode
             if report.is_file():
-                results, suite_failed = read_results(report)
+                report_bytes = report.read_bytes()
+                results, suite_failed = read_results(report_bytes)
+                receipt["junit_sha256"] = hashlib.sha256(report_bytes).hexdigest()
             else:
                 results, suite_failed = {}, False
                 receipt["diagnostic"] = "test command did not produce a JUnit report"

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,24 @@ class DevCoverageTests(unittest.TestCase):
         code, receipt = self.run_acceptance(cases, {"R1": ["Orders#Disabled"]}, "R1")
         self.assertEqual(code, 1)
         self.assertEqual(receipt["requirements"]["R1"]["tests"], {"Orders#Disabled": "skipped"})
+
+    def test_explicit_junit_states_require_a_pass_and_bind_raw_report(self):
+        cases = (
+            '<testcase name="healthy" status="RUN" result="COMPLETED"/>'
+            '<testcase name="not_executed" result="not_executed"/>'
+            '<testcase name="unavailable" status="NOTRUN"/>'
+            '<testcase name="failure_no_child" status="FAIL"/>'
+        )
+        mapping = {"A": ["healthy"], "B": ["not_executed"], "C": ["unavailable"], "D": ["failure_no_child"]}
+        code, receipt = self.run_acceptance(cases, mapping, *mapping)
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["junit_sha256"], hashlib.sha256(
+            f"<testsuite>{cases}</testsuite>".encode()
+        ).hexdigest())
+        self.assertEqual(receipt["requirements"]["A"]["tests"]["healthy"], "passed")
+        self.assertEqual(receipt["requirements"]["B"]["tests"]["not_executed"], "unverified")
+        self.assertEqual(receipt["requirements"]["C"]["tests"]["unavailable"], "skipped")
+        self.assertEqual(receipt["requirements"]["D"]["tests"]["failure_no_child"], "failed")
 
     def test_ignores_neither_duplicate_scope_keys_nor_unmapped_failures(self):
         failure = '<testcase name="valid"/><testcase name="other"><failure/></testcase>'
