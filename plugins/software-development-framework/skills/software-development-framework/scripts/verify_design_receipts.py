@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from design_intake import read_checkpoint, task_directory
+from review_design_syntax import FORMATS
 
 
 def digest(content):
@@ -41,6 +42,10 @@ def main():
     cli.add_argument("--artifact", help="key in the reviewed packet's artifacts for a separate skeleton")
     cli.add_argument("--project", type=Path, help="project root for the current intake checkpoint")
     cli.add_argument("--task", help="intake task UUID")
+    cli.add_argument("--format", choices=FORMATS, default="markdown")
+    cli.add_argument("--dialect")
+    cli.add_argument("--require-tests", action="store_true")
+    cli.add_argument("--require-behavior", action="store_true")
     cli.add_argument("--scope", choices=("section", "complete"), default="complete")
     args = cli.parse_args()
     if (args.project is None) != (args.task is None):
@@ -60,8 +65,16 @@ def main():
         if not matches(logic, digest(raw)) or logic.get("design_sha256") != digest(design):
             raise ValueError("logic review does not pass for the current design and evidence")
         candidate = packet["artifacts"][args.artifact].encode("utf-8") if args.artifact else design
+        expected_checks = {
+            "format": args.format,
+            "dialect": args.dialect.lower() if args.dialect else None,
+            "require_tests": args.require_tests,
+            "require_behavior": args.require_behavior,
+        }
         if source != candidate or not matches(syntax, digest(source)):
             raise ValueError("syntax review does not pass for the candidate in this logic review")
+        if syntax.get("checks") != expected_checks:
+            raise ValueError("syntax receipt does not cover the required format, dialect and checks")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(str(error), file=sys.stderr)
         return 1

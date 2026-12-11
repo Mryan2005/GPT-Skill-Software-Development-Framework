@@ -9,15 +9,38 @@ import re
 import subprocess
 import sys
 
+from check_design_syntax import markdown_parts, validate_pseudocode
 from review_design_syntax import run_reviewer, validated_verdict
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "agents" / "logic-compliance-reviewer.toml"
-TEST = re.compile(r"(?m)^(?:test|测试)\s+([^\s:：]+)[:：]\s*$")
+HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+)$")
 
 
 def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def contains_identifier(text, identifier):
+    return re.search(rf"(?<![\w.-]){re.escape(identifier)}(?![\w.-])", text) is not None
+
+
+def design_index(design):
+    sections = []
+    tests = set()
+    for start, info, content in markdown_parts(design):
+        if info is None:
+            if heading := HEADING.match(content):
+                sections.append((heading[1], [content]))
+            elif sections:
+                sections[-1][1].append(content)
+        elif info and info[0].lower() == "pseudocode":
+            try:
+                cases, _ = validate_pseudocode(content)
+            except SyntaxError as error:
+                raise SyntaxError(error.msg, ("", start + (error.lineno or 1), 1, "")) from error
+            tests.update(cases)
+    return sections, tests
 
 
 def validate_candidate(candidate):
@@ -41,7 +64,7 @@ def validate_candidate(candidate):
         raise ValueError("artifacts must map skeleton identifiers to their exact text")
 
     design = candidate["design"]
-    known_tests = set(TEST.findall(design))
+    sections, known_tests = design_index(design)
     seen = set()
     errors = []
     for requirement in requirements:
@@ -64,10 +87,11 @@ def validate_candidate(candidate):
             errors.append(f"{identifier}: missing design section")
             continue
         section = links["section"]
-        if section not in design:
-            errors.append(f"{identifier}: design entry {section} is missing from the candidate")
-        if not re.search(rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", design):
-            errors.append(f"{identifier}: requirement is missing from the candidate")
+        matches = [lines for title, lines in sections if contains_identifier(title, section)]
+        if len(matches) != 1:
+            errors.append(f"{identifier}: expected one design heading for {section}")
+        elif not any(contains_identifier(line, identifier) for line in matches[0]):
+            errors.append(f"{identifier}: requirement is missing from section {section}")
         cases = links.get("tests")
         if not isinstance(cases, list) or any(not nonempty(case) for case in cases):
             errors.append(f"{identifier}: acceptance map must list case IDs")
@@ -100,6 +124,9 @@ def main():
             receipt["review_thread"], result = run_reviewer(candidate, profile=PROFILE)
             receipt["verdict"] = validated_verdict(result)
             receipt["diagnostics"] = result["diagnostics"]
+    except SyntaxError as error:
+        receipt["verdict"] = "fail"
+        receipt["diagnostics"] = [{"line": error.lineno or 0, "message": error.msg}]
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         receipt["diagnostics"] = [{"line": 0, "message": str(error)}]
     print(json.dumps(receipt, ensure_ascii=False))
