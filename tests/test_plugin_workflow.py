@@ -434,6 +434,31 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(receipt["review_thread"])
         self.assertIn("detailed design requires an acceptance case", receipt["diagnostics"][0]["message"])
 
+    def test_detailed_static_check_covers_markdown_syntax_and_links_with_one_packet(self):
+        candidate = {
+            "design": BEHAVIOR,
+            "requirements": [{"id": "R001", "source": "失败保留表单", "text": "保留表单", "status": "confirmed"}],
+            "coverage": {"R001": {"section": "checkout.submit", "tests": ["preserves_form"]}},
+            "evidence": [],
+        }
+        arguments = ("--check-coverage", "--require-behavior", "--require-tests", "-")
+
+        def review(source):
+            process = self.run_script("review_design_logic.py", *arguments, source=source)
+            return process.returncode, json.loads(process.stdout)
+
+        code, receipt = review(json.dumps(candidate).encode())
+        self.assertEqual(code, 0, receipt)
+        self.assertEqual(receipt["verdict"], "coverage-only")
+        self.assertIsNone(receipt["review_thread"])
+        candidate["design"] += "\n```python\ndef submit()\n    pass\n```\n"
+        code, receipt = review(json.dumps(candidate).encode())
+        self.assertEqual(code, 1, receipt)
+        self.assertIn("expected ':'", receipt["diagnostics"][0]["message"])
+        code, receipt = review(BEHAVIOR.encode())
+        self.assertEqual(code, 2, receipt)
+        self.assertIn("Expected a JSON review packet", receipt["diagnostics"][0]["message"])
+
     def test_missing_coverage_is_rejected_before_independent_model(self):
         candidate = {
             "design": BEHAVIOR + "\n```text\ntest missing_case:\n```\n", "evidence": [],

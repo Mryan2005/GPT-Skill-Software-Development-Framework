@@ -42,7 +42,7 @@ python3 plugins/software-development-framework/skills/software-development-frame
 
 Python 3.10 或以上可运行入口。处理 SQL 时从安装后的 Skill 目录运行 `python3 -m pip install -r scripts/requirements-sql.txt`，使用与检查器相同的 Python 环境。独立审查需要 Codex CLI，支持文件登录或已有的 `OPENAI_API_KEY`。如环境不可用，先保留草稿并使用相应修复命令，也可在[仓库 Issue 表单](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/issues/new/choose)反馈。
 
-无法启动独立审查时，可用 `review_design_logic.py --check-coverage --require-tests -` 核对详细草稿的需求链接和验收用例。结果为 `coverage-only`，只用于草稿反馈。
+详细 `no-save` 草稿可用 `review_design_logic.py --check-coverage --require-behavior --require-tests -` 对上述 JSON 一次检查 Markdown 语法、需求链接和验收用例。结果为 `coverage-only`，用于草稿反馈。只想检查原始 Markdown 文本时，用 `check_design_syntax.py`。
 
 ### 保存前核对回执
 

@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from check_design_syntax import markdown_parts, validate_pseudocode
+from check_design_syntax import markdown_parts, validate_markdown, validate_pseudocode
 from review_design_syntax import run_reviewer, validated_verdict
 
 
@@ -112,14 +112,19 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--check-coverage", action="store_true", help="check requirement links without starting the reviewer")
     cli.add_argument("--require-tests", action="store_true", help="require a pseudocode case for every confirmed requirement")
-    cli.add_argument("file", help="JSON review packet or - for standard input")
+    cli.add_argument("--require-behavior", action="store_true", help="also run the full Markdown syntax check on the detailed design")
+    cli.add_argument("file", help="JSON packet with design, requirements, coverage and evidence, or - for standard input")
     args = cli.parse_args()
+    if args.require_behavior and not args.check_coverage:
+        cli.error("--require-behavior applies to the combined static check with --check-coverage")
     receipt = {"require_tests": args.require_tests, "verdict": "blocked", "sha256": None, "design_sha256": None, "review_thread": None, "diagnostics": []}
     try:
         raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
         receipt["sha256"] = hashlib.sha256(raw).hexdigest()
         candidate = json.loads(raw.decode("utf-8-sig"))
         errors = validate_candidate(candidate, require_tests=args.require_tests)
+        if args.require_behavior and not errors:
+            validate_markdown(candidate["design"], require_tests=args.require_tests, require_behavior=True)
         receipt["design_sha256"] = hashlib.sha256(candidate["design"].encode("utf-8")).hexdigest()
         if errors:
             receipt["verdict"] = "fail"
@@ -133,6 +138,11 @@ def main():
     except SyntaxError as error:
         receipt["verdict"] = "fail"
         receipt["diagnostics"] = [{"line": error.lineno or 0, "message": error.msg}]
+    except json.JSONDecodeError as error:
+        receipt["diagnostics"] = [{"line": error.lineno, "message": (
+            "Expected a JSON review packet with design, requirements, coverage and evidence. "
+            "For raw Markdown use check_design_syntax.py. " + error.msg
+        )}]
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         receipt["diagnostics"] = [{"line": 0, "message": str(error)}]
     print(json.dumps(receipt, ensure_ascii=False))
