@@ -2,6 +2,17 @@
 
 一个适用于不同技术栈的 Codex Skill，用于维护需求、设计、开发、验证和发布之间的联系。可以把它用于一次变更，也可以用于持续迭代的项目。
 
+## 文档导航
+
+| 文档 | 内容 |
+| --- | --- |
+| [Wiki 首页](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki) | Framework 概览和文档目录。 |
+| [快速开始](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Getting-Started) | 安装两个 Skill，从 `/wish`、`/design` 到 `/dev`。 |
+| [设计语言与验收](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Design-Language) | 自然语言伪代码、中文 HTML、SQL、信号量和测试用例。 |
+| [独立审查与 Agent 规则](https://github.com/Mryan2005/GPT-Skill-Software-Development-Framework/wiki/Review-and-Agent-Rules) | 保存前的语法审查、会话隔离和项目规则配置。 |
+
+在线阅读可直接打开 Wiki。需要在本地查看对应版本时，按下文的 [Wiki 子模块说明](#wiki-文档) 检出。
+
 ## 使用门槛
 
 使用本 Framework 编写或评审设计伪代码、源码骨架及验收用例前，需要具备以下基础。
