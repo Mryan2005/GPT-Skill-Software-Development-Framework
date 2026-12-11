@@ -16,7 +16,7 @@ cp -R GPT-Skill-Software-Development-Framework/software-development-framework /p
 
 | 示例 | 结果 |
 | --- | --- |
-| `$software-development-framework /wish no-save 我希望报表能按时区筛选` | 以只读方式澄清场景与验收。 |
+| `$software-development-framework /wish no-save 我希望报表能按时区筛选` | 以只读方式澄清场景与验收，需求足够明确时在回复中给出伪代码和源码骨架草案。 |
 | `$software-development-framework /design no-save 细化订单提交的事务与错误路径` | 在回复中展示设计伪代码、目标语言源码骨架和验收案例。 |
 | `$software-development-framework /design review 检查报表接口方案` | 核对接口、兼容性及验证路径。 |
 | `$software-development-framework /dev 实现并验证已确认的时区筛选需求` | 在指定范围内完成开发和验收。 |
