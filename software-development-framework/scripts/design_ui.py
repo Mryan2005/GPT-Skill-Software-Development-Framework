@@ -61,12 +61,8 @@ COORDINATES = (
     rf"\s*[，,]\s*(?:(?P=mode)\s*)?y\s*为\s*(?P<y>-?{LENGTH.pattern})"
 )
 POSITION_PHRASE = re.compile(rf"(?<!\S)位于\s*{COORDINATES}\s*(?:的)?地方(?=\s|/|$)")
-POSITION_SLOT = re.compile(COORDINATES)
-UI_SLOTS = re.compile(
-    r"(?<!\S)在\s*\[(?P<position>[^\[\]]*)\]\s+"
-    r"\[(?P<actions>[^\[\]]*)\]\s+\[(?P<styles>[^\[\]]*)\](?=\s|/|$)"
-)
-SLOT_ACTIONS = {
+POSITION_VALUE = re.compile(COORDINATES)
+ACTION_ATTRIBUTES = {
     "提交时调用": "data-on-submit",
     "点击时调用": "data-on-click",
     "输入时调用": "data-on-input",
@@ -77,6 +73,12 @@ SLOT_ACTIONS = {
     "传输到": "action",
     "提交方式": "method",
 }
+NATURAL_ATTRIBUTE = re.compile(
+    r"(?<![^\s，,])(?:在(?=\s*(?:正常流|相对|绝对|\[))|(?:绑定(?:的)?样式|"
+    + "|".join(ACTION_ATTRIBUTES)
+    + r")(?=\s|[，,]|$))"
+)
+NATIVE_ATTRIBUTE = re.compile(r"(?<!\S)(?:[^\W\d][\w:-]*\s*=|/\s*$)")
 
 
 def position_attributes(match):
@@ -89,35 +91,26 @@ def render_attributes(attributes, original):
     return rendered + "\n" * original.count("\n")
 
 
-def expand_slots(match):
-    attributes = []
-    position = match["position"].strip()
-    if position in VALUE_ALIASES["data-layout"]:
-        attributes.append(("data-layout", VALUE_ALIASES["data-layout"][position]))
-    elif position:
-        coordinates = POSITION_SLOT.fullmatch(position)
-        if not coordinates:
-            raise SyntaxError("position must be 正常流、相对、绝对 or 相对/绝对 x为<长度>，y为<长度>")
-        attributes.extend(position_attributes(coordinates))
-
-    actions = match["actions"].strip()
-    if actions:
-        for clause in actions.split("，"):
-            words = clause.split()
-            if len(words) != 2 or words[0] not in SLOT_ACTIONS:
-                raise SyntaxError("expected an event reference, 传输到 <地址>, or 提交方式 <方法>")
-            kind, value = words
-            attributes.append((SLOT_ACTIONS[kind], value))
-
-    styles = match["styles"].split()
-    if styles:
-        attributes.append(("class", " ".join(styles)))
-    return render_attributes(attributes, match.group())
+def natural_attributes(name, value):
+    if name == "在":
+        if value.startswith("["):
+            raise SyntaxError("write the position directly without brackets, such as 在相对 x为1px，y为1px")
+        if value in VALUE_ALIASES["data-layout"]:
+            return [("data-layout", VALUE_ALIASES["data-layout"][value])]
+        coordinates = POSITION_VALUE.fullmatch(value)
+        if coordinates:
+            return position_attributes(coordinates)
+        raise SyntaxError("position must be 正常流、相对、绝对 or 相对/绝对 x为<长度>，y为<长度>")
+    if name in {"绑定样式", "绑定的样式"}:
+        if not value:
+            raise SyntaxError("绑定样式 requires one or more CSS class names")
+        return [("class", " ".join(value.split()))]
+    if len(value.split()) != 1:
+        raise SyntaxError(f"{name} needs one event reference, address, or method")
+    return [(ACTION_ATTRIBUTES[name], value)]
 
 
 def expand_position_phrases(part):
-    if re.search(r"(?<!\S)在\s*\[", part):
-        raise SyntaxError("expected 在[位置] [动作] [样式]")
     part = POSITION_PHRASE.sub(
         lambda phrase: render_attributes(position_attributes(phrase), phrase.group()), part
     )
@@ -127,13 +120,22 @@ def expand_position_phrases(part):
 
 
 def expand_ui_phrases(part):
-    output = []
-    start = 0
-    for match in UI_SLOTS.finditer(part):
-        output.append(expand_position_phrases(part[start:match.start()]))
-        output.append(expand_slots(match))
-        start = match.end()
-    output.append(expand_position_phrases(part[start:]))
+    clauses = list(NATURAL_ATTRIBUTE.finditer(part))
+    if not clauses:
+        return expand_position_phrases(part)
+    output = [expand_position_phrases(part[:clauses[0].start()])]
+    for index, clause in enumerate(clauses):
+        next_clause = clauses[index + 1] if index + 1 < len(clauses) else None
+        tail = part[clause.end():next_clause.start() if next_clause else len(part)]
+        native = NATIVE_ATTRIBUTE.search(tail)
+        value = tail[:native.start()].strip() if native else tail.strip()
+        if next_clause and not native:
+            value = value.rstrip("，,").rstrip()
+        original = clause.group() + (tail[:native.start()] if native else tail)
+        output.append(render_attributes(natural_attributes(clause.group(), value), original))
+        output.append(" ")
+        if native:
+            output.append(expand_position_phrases(tail[native.start():]))
     return "".join(output)
 
 
