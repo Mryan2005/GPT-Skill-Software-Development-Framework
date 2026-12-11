@@ -204,6 +204,40 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(change.returncode, 0)
             self.assertIn(b"R001: reviewed requirement differs", verify(requirements, "complete").stderr)
 
+    def test_dev_handoff_binds_the_reviewed_design_and_different_sessions(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            design, packet, syntax, logic, handoff = (folder / name for name in
+                                                     ("design", "packet", "syntax", "logic", "handoff"))
+            design.write_text(BEHAVIOR, encoding="utf-8")
+            packet.write_text(json.dumps({"design": BEHAVIOR}), encoding="utf-8")
+            design_hash = hashlib.sha256(design.read_bytes()).hexdigest()
+            syntax.write_text(json.dumps({
+                "verdict": "pass", "sha256": design_hash, "review_thread": "syntax-review",
+                "checks": {**CHECKS, "require_tests": True, "require_behavior": True},
+            }))
+            logic.write_text(json.dumps({
+                "verdict": "pass", "sha256": hashlib.sha256(packet.read_bytes()).hexdigest(),
+                "design_sha256": design_hash, "review_thread": "logic-review", "require_tests": True,
+            }))
+            seal = ["seal", str(design), str(packet), str(syntax), str(logic),
+                    "--designer", "design-author", "--authorization-reference", "user request"]
+            result = self.run_script("prepare_dev_handoff.py", *seal)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            handoff.write_bytes(result.stdout)
+            handoff_hash = hashlib.sha256(handoff.read_bytes()).hexdigest()
+
+            def verify(developer):
+                return self.run_script("prepare_dev_handoff.py", "verify", str(handoff),
+                                       "--expected", handoff_hash, "--developer", developer)
+
+            self.assertEqual(verify("dev-author").returncode, 0)
+            self.assertIn(b"different agent session", verify("design-author").stderr)
+            handoff.write_bytes(handoff.read_bytes() + b" ")
+            self.assertIn(b"does not match", verify("dev-author").stderr)
+            design.write_text(BEHAVIOR + "\nchanged", encoding="utf-8")
+            self.assertNotEqual(self.run_script("prepare_dev_handoff.py", *seal).returncode, 0)
+
     def test_detailed_logic_review_rejects_unmapped_requirement_even_with_other_tests(self):
         candidate = {
             "design": BEHAVIOR + "\n核对标题和完整的范围。\n",

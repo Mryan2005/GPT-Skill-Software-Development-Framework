@@ -33,6 +33,20 @@ def validate_checkpoint(packet, checkpoint, complete):
         raise ValueError("missing checkpoint requirements: " + ", ".join(sorted(missing)))
 
 
+def verify_design_evidence(raw, packet, logic, syntax, source, expected_checks, *, artifact=None):
+    design = packet["design"].encode("utf-8")
+    if not matches(logic, digest(raw)) or logic.get("design_sha256") != digest(design):
+        raise ValueError("logic review does not pass for the current design and evidence")
+    if expected_checks["require_tests"] and not logic.get("require_tests"):
+        raise ValueError("logic receipt does not require an acceptance case for every confirmed requirement")
+    candidate = packet["artifacts"][artifact].encode("utf-8") if artifact else design
+    if source != candidate or not matches(syntax, digest(source)):
+        raise ValueError("syntax review does not pass for the candidate in this logic review")
+    if syntax.get("checks") != expected_checks:
+        raise ValueError("syntax receipt does not cover the required format, dialect and checks")
+    return digest(design)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("packet", type=Path, help="exact JSON sent to the logic reviewer")
@@ -61,22 +75,13 @@ def main():
             checkpoint = read_checkpoint(task_directory(args.project, args.task))
             validate_checkpoint(packet, checkpoint, args.scope == "complete")
         source = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
-        design = packet["design"].encode("utf-8")
-        if not matches(logic, digest(raw)) or logic.get("design_sha256") != digest(design):
-            raise ValueError("logic review does not pass for the current design and evidence")
-        if args.require_tests and not logic.get("require_tests"):
-            raise ValueError("logic receipt does not require an acceptance case for every confirmed requirement")
-        candidate = packet["artifacts"][args.artifact].encode("utf-8") if args.artifact else design
         expected_checks = {
             "format": args.format,
             "dialect": args.dialect.lower() if args.dialect else None,
             "require_tests": args.require_tests,
             "require_behavior": args.require_behavior,
         }
-        if source != candidate or not matches(syntax, digest(source)):
-            raise ValueError("syntax review does not pass for the candidate in this logic review")
-        if syntax.get("checks") != expected_checks:
-            raise ValueError("syntax receipt does not cover the required format, dialect and checks")
+        verify_design_evidence(raw, packet, logic, syntax, source, expected_checks, artifact=args.artifact)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(str(error), file=sys.stderr)
         return 1

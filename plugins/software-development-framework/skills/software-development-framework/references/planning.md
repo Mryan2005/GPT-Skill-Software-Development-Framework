@@ -33,7 +33,7 @@
 3. 使用独立[语法与逻辑审查](syntax-review.md)，详细行为稿的逻辑审查也传入 `--require-tests`，逐条核对验收覆盖。核对退出码、通过结论后用 `verify_design_receipts.py` 验证候审 Markdown 的内容指纹及本地需求记录。普通模式传入项目根目录和任务 ID，交付完整设计核对全部条目，提前保存独立小节使用 `--scope section`。两项都通过才保存设计与骨架。改动候审内容或确认依据后重审，保存后回读。审查缺依赖或无法运行时提供具体命令和公开反馈入口，可独立完成的小节继续推进。保留此前已保存的版本。
 4. `/design review` 对当前修订执行同样的覆盖、语法和逻辑核对。`no-save` 用 `python3 -B <skill-dir>/scripts/check_design_syntax.py --format markdown --require-behavior --require-tests -` 从 stdin 检查详细行为稿。发现可修复的错误时先修正再复查。独立审查无法启动时仍执行静态检查和 `review_design_logic.py --check-coverage --require-tests -`，并报告需求链接与语法检查结果。实际业务验收在 `/dev` 运行。
 
-UML 采用[纯文本类风格](design-uml.md)表达角色、系统边界和用例。愿望阶段可确认角色和关系，详细设计再关联行为和验收。生成骨架时使用已确认的项目接口和权限契约。
+UML 采用[纯文本类风格](design-uml.md)表达角色、系统边界和用例。愿望阶段可确认角色和关系，详细设计再关联行为和验收。生成骨架时使用已确认的项目接口和权限契约。需要进入实现时，遵循[设计到开发的两代理交接](handoff.md)。
 
 涉及数据库变更时，读[SQL 与中文类 SQL](design-sql.md)。将待保存的 SQL 和中文类 SQL 放在可检查的围栏或行内语句里，采用项目的 SQL 方言。独立 SQL 骨架交给相同审查入口的 `--format sql --dialect <方言> -`。解析器不可用或无法解析的语句沿用保存拦截。表、列、约束、迁移兼容性和级联影响单独对照目标项目验证。
 

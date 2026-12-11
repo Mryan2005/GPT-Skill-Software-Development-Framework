@@ -31,6 +31,8 @@ description: Guide software projects through requirements, design, implementatio
 | `/release <版本>` | 核对待发布范围、证据和发布授权。按项目发布流程操作并核验结果。读[开发与交付](references/delivery.md)。 |
 | `/status`、`/resume` | 从仓库和当前记录重建进度，给出可继续的步骤与阻塞。读[开发与交付](references/delivery.md)。 |
 
+详细设计进入实现时，按[两代理交接](references/handoff.md)让新开发会话接收已审查和授权的设计。
+
 仅加载当前工作流和本次产物实际用到的语言参考。
 
 省略实现或发布目标时，从当前请求和已经确认的工作范围中解析。多个目标仍然合理时，确认具体目标。组合请求按授权范围衔接各阶段。
