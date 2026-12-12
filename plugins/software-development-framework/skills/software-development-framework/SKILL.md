@@ -13,9 +13,9 @@ description: Guide software requirements, design, implementation, verification, 
 | --- | --- |
 | `/init` | 找到项目指令、运行与测试入口、需求和发布规则，只补缺失的协作资料。 |
 | `/wish` | 每轮先更新[需求清单](references/intake.md)，交付愿望初稿。明确要求详细设计时继续下一步。 |
-| `/design`、`/design review` | 对照最新清单[设计或评审](references/planning.md)行为、骨架与验收。保存前必须通过[需求覆盖、独立语法与逻辑审查](references/syntax-review.md)。 |
+| `/design`、`/design review` | 先查项目已有能力，再对照清单[设计或评审](references/planning.md)复用边界、行为、骨架与验收。保存前必须通过[需求覆盖、独立语法与逻辑审查](references/syntax-review.md)。 |
 | `/approve <需求或设计>` | 按项目约定记录用户明确批准的范围和唯一修订，歧义先确认。 |
-| `/dev <范围>` 或明确的开发请求 | 按[实现与验收](references/delivery.md)执行。有详细设计先做[两代理交接](references/handoff.md)，小修复可直接处理。完成结论须有本轮验收和独立评审证据。 |
+| `/dev <范围>` 或明确的开发请求 | 有详细设计先做[两代理交接](references/handoff.md)，小修复可直接处理。[实现与验收](references/delivery.md)时复核复用选择，验证新旧调用方。完成结论须有本轮验收和独立评审证据。 |
 | `/status`、`/resume`、`/version`、`/version plan`、`/version goal`、`/release <版本>` | 按[项目进度与版本](references/project.md)核对状态、规划或执行获授权的发布。 |
 | `/preview <功能>` | 用现有实现展示指定路径，报告条件、结果和限制。 |
 | 报告SoftwareDevelopmentFramework插件问题、插件建议 | 按[反馈说明](references/feedback.md)生成脱敏草稿，交给用户在 GitHub 提交。 |

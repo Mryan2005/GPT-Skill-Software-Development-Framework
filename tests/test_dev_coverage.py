@@ -386,36 +386,44 @@ class DevCoverageTests(unittest.TestCase):
 
             git("init", "-q")
             (project / "app.py").write_text("LIMIT = 2\n", encoding="utf-8")
+            shared = project / "shared.py"
+            shared.write_text("def take(items, limit): return items[:limit]\n", encoding="utf-8")
             (project / "unrelated.py").write_text("None\n", encoding="utf-8")
             git("add", ".")
             git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Baseline")
             base = git("rev-parse", "HEAD")
-            (project / "app.py").write_text("LIMIT = 5\n", encoding="utf-8")
+            (project / "app.py").write_text(
+                "from shared import take\nLIMIT = 5\ndef preview(items): return take(items, LIMIT)\n", encoding="utf-8"
+            )
             (project / "unrelated.py").write_text("unrelated_change\n", encoding="utf-8")
             (project / "new[edge].py").write_text("DEFAULT = 5", encoding="utf-8")
             snapshot = {
                 path: hashlib.sha256((project / path).read_bytes()).hexdigest()
-                for path in ("app.py", "new[edge].py")
+                for path in ("app.py", "new[edge].py", "shared.py")
             }
             packet = {
                 "diff": "+LIMIT = 4",
                 "requirements": [{"id": "R1", "source": "At most four", "text": "Limit to four"}],
-                "evidence": [{"source": "manual", "text": "Checked one item"}],
+                "evidence": [{"source": "manual", "text": "Checked one item"},
+                             {"source": "shared.py:take", "text": shared.read_text(encoding="utf-8")}],
                 "acceptance": {"status": "passed", "snapshot": snapshot,
                                "requirements": {"R1": {"status": "passed", "evidence": "One item"}}},
             }
             source = repository / "review.json"
             source.write_text(json.dumps(packet), encoding="utf-8")
             args = ["review_dev_change.py", "--project", str(project), "--base", base, str(source)]
-            output = io.StringIO()
 
             def review(evidence, profile):
                 return {"verdict": "pass", "review_thread": profile.stem, "diagnostics": []}
 
-            with (patch.object(review_dev_change, "review_role", side_effect=review) as reviewers,
-                  patch.object(sys, "argv", args), redirect_stdout(output)):
-                self.assertEqual(review_dev_change.main(), 0)
-            receipt = json.loads(output.getvalue())
+            def run_review(expected_exit):
+                output = io.StringIO()
+                with (patch.object(review_dev_change, "review_role", side_effect=review) as reviewers,
+                      patch.object(sys, "argv", args), redirect_stdout(output)):
+                    self.assertEqual(review_dev_change.main(), expected_exit)
+                return json.loads(output.getvalue()), reviewers
+
+            receipt, reviewers = run_review(0)
             self.assertEqual(receipt["base_revision"], base)
             self.assertEqual(reviewers.call_count, 2)
             for call in reviewers.call_args_list:
@@ -425,7 +433,15 @@ class DevCoverageTests(unittest.TestCase):
                 self.assertIn("+DEFAULT = 5\n\\ No newline at end of file\n", diff)
                 self.assertNotIn("+LIMIT = 4", diff)
                 self.assertNotIn("unrelated_change", diff)
+                self.assertNotIn("shared.py", diff)
+                self.assertIn(packet["evidence"][1], call.args[0]["evidence"])
                 self.assertEqual(receipt["diff_sha256"], hashlib.sha256(diff.encode()).hexdigest())
+
+            # A reused dependency can invalidate the run even if the new caller did not change.
+            shared.write_text("def take(items, limit): return items[-limit:]\n", encoding="utf-8")
+            stale, reviewers = run_review(2)
+            reviewers.assert_not_called()
+            self.assertIn("acceptance evidence is stale for: shared.py", stale["diagnostics"])
 
     def test_repair_witness_requires_same_tests_and_reported_assertion(self):
         with TemporaryDirectory() as directory:
