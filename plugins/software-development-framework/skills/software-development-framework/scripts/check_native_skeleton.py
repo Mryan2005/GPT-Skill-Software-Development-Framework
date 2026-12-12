@@ -2,12 +2,11 @@
 """Record a project syntax check on the exact bytes of an external skeleton."""
 
 import argparse
-import json
 from pathlib import Path
 import subprocess
 import sys
 
-from verify_design_receipts import digest
+from review_io import digest, emit_verdict
 
 
 def main():
@@ -31,8 +30,7 @@ def main():
         receipt["verdict"] = "fail" if result.returncode else "pass"
     except (OSError, ValueError) as error:
         receipt["diagnostic"] = str(error)
-    print(json.dumps(receipt, ensure_ascii=False))
-    return {"pass": 0, "fail": 1, "blocked": 2}[receipt["verdict"]]
+    return emit_verdict(receipt)
 
 
 if __name__ == "__main__":

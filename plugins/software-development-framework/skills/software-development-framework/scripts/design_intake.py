@@ -2,7 +2,6 @@
 """Maintain a local, revisioned requirements checklist for /wish and /design."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,12 +9,14 @@ import sys
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
+from review_io import digest, has_text_fields
+
 
 STATUSES = {"confirmed", "pending", "excluded", "deferred"}
 
 
 def task_directory(project, task):
-    key = hashlib.sha256(os.fsencode(project.resolve())).hexdigest()
+    key = digest(os.fsencode(project.resolve()))
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
     return home / "software-development-framework" / "intake" / key / str(UUID(task))
 
@@ -25,6 +26,16 @@ def read_checkpoint(directory):
     if not revisions:
         raise ValueError("task not found for this project")
     return json.loads(revisions[-1].read_text(encoding="utf-8"))
+
+
+def validate_checkpoint(packet, checkpoint, complete):
+    current = {item["id"]: item for item in checkpoint["items"]}
+    reviewed = {item["id"]: item for item in packet["requirements"]}
+    for identifier, item in reviewed.items():
+        if current.get(identifier) != item:
+            raise ValueError(f"{identifier}: reviewed requirement differs from the current checkpoint")
+    if complete and (missing := current.keys() - reviewed.keys()):
+        raise ValueError("missing checkpoint requirements: " + ", ".join(sorted(missing)))
 
 
 def write_checkpoint(directory, checkpoint):
@@ -57,7 +68,7 @@ def apply_changes(checkpoint, changes):
         fields = {"source", "text", "status"}
         if not isinstance(change, dict) or not fields <= change.keys() or change.keys() - fields - {"id"}:
             raise ValueError("each item needs source, text and status, and may specify an existing id")
-        if not all(isinstance(change[key], str) and change[key].strip() for key in fields):
+        if not has_text_fields(change, *fields):
             raise ValueError("source, text and status must be nonempty strings")
         if change["status"] not in STATUSES:
             raise ValueError("unknown requirement status")

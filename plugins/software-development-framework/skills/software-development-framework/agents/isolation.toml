@@ -1,0 +1,26 @@
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+cli_auth_credentials_store = "file"
+
+[features]
+apps = false
+plugins = false
+shell_tool = false
+view_image = false
+image_generation = false
+goals = false
+memories = false
+external_agent_memory_import = false
+multi_agent_v2 = false
+
+[agents]
+enabled = false
+
+[memories]
+use_memories = false
+generate_memories = false
+
+[history]
+persistence = "none"

@@ -14,7 +14,6 @@ TAGS = VOID | {
     "tbody", "td", "textarea", "th", "thead", "tr", "ul",
 }
 OFFSETS = {"data-top", "data-right", "data-bottom", "data-left"}
-EVENTS = {"click", "submit", "input", "change", "keydown", "focus", "blur"}
 HANDLER = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 LENGTH = re.compile(r"(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|vw|vh|ch))")
 TAG_ALIASES = {
@@ -73,6 +72,7 @@ ACTION_ATTRIBUTES = {
     "传输到": "action",
     "提交方式": "method",
 }
+EVENT_ATTRIBUTES = {value for value in ACTION_ATTRIBUTES.values() if value.startswith("data-on-")}
 NATURAL_ATTRIBUTE = re.compile(
     r"(?<![^\s，,])(?:在(?=\s*(?:正常流|相对|绝对|\[))|(?:绑定(?:的)?样式|"
     + "|".join(ACTION_ATTRIBUTES)
@@ -159,6 +159,17 @@ class UiParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag not in TAGS:
             self.error(f"unsupported UI tag <{tag}>")
+        values, placeholders = self.normalize_attributes(tag, attrs)
+        self.check_form(tag, values, placeholders)
+        layout = self.check_layout(values)
+        self.check_attributes(values, placeholders, layout)
+        if "id" in values:
+            self.register_id(tag, values["id"] or "")
+        self.has_elements = True
+        if tag not in VOID:
+            self.elements.append(Element(tag, layout, self.getpos()[0]))
+
+    def normalize_attributes(self, tag, attrs):
         values = {}
         placeholders = set()
         for name, value in attrs:
@@ -177,7 +188,9 @@ class UiParser(HTMLParser):
             values[name] = VALUE_ALIASES.get(name, {}).get(value, value)
             if is_placeholder:
                 placeholders.add(name)
+        return values, placeholders
 
+    def check_form(self, tag, values, placeholders):
         if "action" in values and (
             tag != "form" or ("action" not in placeholders and not (values["action"] or "").strip())
         ):
@@ -187,6 +200,7 @@ class UiParser(HTMLParser):
         ):
             self.error("method must be get, post, or dialog on <form>")
 
+    def check_layout(self, values):
         layout = values.get("data-layout", "flow")
         if layout not in {"flow", "relative", "absolute"}:
             self.error("data-layout must be flow, relative, or absolute")
@@ -201,6 +215,9 @@ class UiParser(HTMLParser):
             if not LENGTH.fullmatch(values["data-gap"] or ""):
                 self.error("data-gap must be a non-negative length, such as 8px")
 
+        return layout
+
+    def check_attributes(self, values, placeholders, layout):
         for name, value in values.items():
             if name in OFFSETS:
                 if layout == "flow":
@@ -208,23 +225,17 @@ class UiParser(HTMLParser):
                 if not LENGTH.fullmatch((value or "").removeprefix("-")):
                     self.error(f"{name} must be a length, such as 8px or -1rem")
             elif name.startswith("data-on-"):
-                event = name[8:]
-                if event not in EVENTS or (name not in placeholders and not HANDLER.fullmatch(value or "")):
+                if name not in EVENT_ATTRIBUTES or (name not in placeholders and not HANDLER.fullmatch(value or "")):
                     self.error(f"{name} requires a supported event and a behavior reference")
             elif name == "style" or name.startswith("on"):
                 self.error(f"use layout attributes, project classes, or a behavior reference instead of {name}")
 
-        if "id" in values:
-            identifier = values["id"] or ""
-            if not identifier or any(char.isspace() for char in identifier):
-                self.error(f"id must be non-empty and contain no spaces on <{tag}>")
-            if identifier in self.ids:
-                self.error(f"duplicate UI id {identifier}")
-            self.ids.add(identifier)
-
-        self.has_elements = True
-        if tag not in VOID:
-            self.elements.append(Element(tag, layout, self.getpos()[0]))
+    def register_id(self, tag, identifier):
+        if not identifier or any(char.isspace() for char in identifier):
+            self.error(f"id must be non-empty and contain no spaces on <{tag}>")
+        if identifier in self.ids:
+            self.error(f"duplicate UI id {identifier}")
+        self.ids.add(identifier)
 
     def handle_startendtag(self, tag, attrs):
         if tag not in VOID:

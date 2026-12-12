@@ -2,18 +2,20 @@
 """Run the project's acceptance tests and check each in-scope requirement."""
 
 import argparse
-import hashlib
+from collections import Counter
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from xml.etree import ElementTree
+from xml.etree.ElementTree import ParseError
 
-from design_intake import read_checkpoint, task_directory
-from dev_snapshot import check_approved_tests, check_snapshot, snapshot_paths
-from prepare_dev_handoff import load_handoff
-from verify_design_receipts import approved_test_snapshot, validate_checkpoint
+from design_intake import read_checkpoint, task_directory, validate_checkpoint
+from dev_handoff import add_handoff_options, check_handoff_options, handoff_task, load_handoff
+from dev_junit import read_results
+from dev_snapshot import approved_test_snapshot, check_approved_tests, check_snapshot, snapshot_paths
+from review_io import digest
 
 
 def requirement_scope(intake, requested, mapping):
@@ -92,42 +94,6 @@ def expand_approved_cases(mapping, scope, approved):
     return result
 
 
-def read_results(report):
-    root = ElementTree.fromstring(report)
-    if root.tag.rsplit("}", 1)[-1] not in {"testsuites", "testsuite"}:
-        raise ValueError("expected a JUnit testsuite or testsuites report")
-    results = {}
-    assertion_failures = set()
-    suite_failed = False
-    for testcase in root.iter():
-        if testcase.tag.rsplit("}", 1)[-1] != "testcase" or not testcase.get("name"):
-            if testcase.tag.rsplit("}", 1)[-1] in {"testsuite", "testsuites"}:
-                suite_failed |= any(int(testcase.get(count, "0")) > 0 for count in ("failures", "errors"))
-            continue
-        namespace = testcase.get("classname")
-        key = f"{namespace}#{testcase.get('name')}" if namespace else testcase.get("name")
-        children = {child.tag.rsplit("}", 1)[-1] for child in testcase}
-        status_attr = testcase.get("status", "").strip().lower()
-        result_attr = testcase.get("result", "").strip().lower()
-        attributes = {status_attr, result_attr}
-        if {"failure", "error"} & children or attributes & {"fail", "failed", "failure", "error"}:
-            status = "failed"
-            suite_failed = True
-        elif "skipped" in children or attributes & {"notrun", "not_run", "skipped", "disabled", "suppressed"}:
-            status = "skipped"
-        elif (status_attr in {"", "run", "passed", "pass", "success"}
-              and result_attr in {"", "completed", "passed", "pass", "success"}):
-            status = "passed"
-        else:
-            status = "unverified"
-        results[key] = status if key not in results else "ambiguous"
-        if "failure" in children and "error" not in children and results[key] == "failed":
-            assertion_failures.add(key)
-        else:
-            assertion_failures.discard(key)
-    return results, suite_failed, sorted(assertion_failures)
-
-
 def acceptance_results(mapping, scope, results, approved_cases=None):
     rows = {}
     for identifier, state in scope.items():
@@ -151,103 +117,128 @@ def acceptance_results(mapping, scope, results, approved_cases=None):
     return rows
 
 
-def main():
+def parse_args():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", type=Path, required=True)
     cli.add_argument("--map", type=Path, required=True, help="JSON map from requirement IDs to JUnit selectors")
     cli.add_argument("--design", type=Path, help="approved design review packet with the original coverage map")
-    cli.add_argument("--handoff", type=Path, help="approved design-to-development handoff")
-    cli.add_argument("--handoff-sha256", help="handoff fingerprint supplied by the coordinator")
-    cli.add_argument("--developer", help="development agent thread ID for --handoff")
+    add_handoff_options(cli)
     cli.add_argument("--snapshot", action="append", default=[], help="project-relative source, fixture, or test file covered by this run")
     cli.add_argument("--task", help="existing Framework intake task UUID")
     cli.add_argument("--requirement", action="append", default=[], help="limit this check to a specific requirement ID")
     cli.add_argument("command", nargs=argparse.REMAINDER, help="test command after --, with {junit} for the report path")
     args = cli.parse_args()
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
-    if not command or not any("{junit}" in argument for argument in command[1:]):
+    if args.command[:1] == ["--"]:
+        args.command = args.command[1:]
+    if not args.command or not any("{junit}" in argument for argument in args.command[1:]):
         cli.error("provide the project test command and its {junit} output argument after --")
+    check_handoff_options(cli, args)
+    return args
+
+
+@dataclass(frozen=True)
+class AcceptancePlan:
+    scope: dict
+    mapping: dict
+    approved_cases: dict | None
+    location: Path | None
+    intake: dict | None
+    snapshot: dict | None
+
+
+def read_approval(args, receipt):
     if args.handoff:
-        if args.design or not args.handoff_sha256 or not args.developer:
-            cli.error("--handoff requires --handoff-sha256 and --developer, and replaces --design")
-    elif args.handoff_sha256 or args.developer:
-        cli.error("--handoff-sha256 and --developer require --handoff")
+        handoff, design, approved = load_handoff(args.handoff, args.handoff_sha256, args.developer)
+        task = handoff_task(handoff, args.task)
+        receipt["handoff_sha256"] = args.handoff_sha256
+        return task, design, approved
+    if args.design:
+        design = args.design.read_bytes()
+        return args.task, design, json.loads(design.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+    return args.task, None, None
+
+
+def prepare_acceptance(args, receipt):
+    mapping_bytes = args.map.read_bytes()
+    mapping = json.loads(mapping_bytes.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+    receipt["mapping_sha256"] = digest(mapping_bytes)
+    if not isinstance(mapping, dict):
+        raise ValueError("expected a JSON acceptance map")
+
+    task, design, approved = read_approval(args, receipt)
+    if not task and not args.requirement:
+        raise ValueError("provide --task or the known --requirement IDs separately from the test map")
+    location = task_directory(args.project, task) if task else None
+    intake = read_checkpoint(location) if location else None
+    if intake:
+        receipt["task"] = intake["task"]
+        receipt["intake_revision"] = intake["revision"]
+    scope = requirement_scope(intake, set(args.requirement), mapping)
+    approved_cases = None
+    if design is not None:
+        if intake:
+            validate_approved_requirements(approved, intake, scope)
+        approved_cases = expand_approved_cases(mapping, scope, approved)
+        mapping = {
+            identifier: list(dict.fromkeys(selector for tests in cases.values() for selector in tests))
+            for identifier, cases in approved_cases.items()
+        }
+        receipt["design_sha256"] = digest(design)
+    validate_mapping(mapping, scope)
+    receipt["scope"] = list(scope)
+    if not scope:
+        raise ValueError("empty verification scope")
+
+    approved_tests = approved_test_snapshot(approved) if approved is not None else {}
+    paths = [*args.snapshot, *approved_tests]
+    snapshot = snapshot_paths(args.project, paths) if paths else None
+    check_approved_tests(approved_tests, snapshot)
+    if args.snapshot:
+        receipt["snapshot"] = snapshot
+    return AcceptancePlan(scope, mapping, approved_cases, location, intake, snapshot)
+
+
+def run_tests(project, command, receipt):
+    receipt["command_sha256"] = digest(json.dumps(command, separators=(",", ":")).encode())
+    with TemporaryDirectory(prefix="framework-acceptance-") as scratch:
+        report = Path(scratch) / "acceptance.xml"
+        invoked = [argument.replace("{junit}", str(report)) for argument in command]
+        process = subprocess.run(invoked, cwd=project, stdout=sys.stderr, check=False)
+        receipt["test_exit_code"] = process.returncode
+        if not report.is_file():
+            receipt["diagnostic"] = "test command did not produce a JUnit report"
+            return {}, False
+        report_bytes = report.read_bytes()
+        results, suite_failed, receipt["assertion_failures"] = read_results(report_bytes)
+        receipt["junit_sha256"] = digest(report_bytes)
+        return results, suite_failed
+
+
+def summarize_acceptance(plan, results, suite_failed, receipt):
+    rows = acceptance_results(plan.mapping, plan.scope, results, plan.approved_cases)
+    receipt["requirements"] = rows
+    counts = Counter(row["status"] for row in rows.values())
+    receipt["confirmed"] = counts["passed"] + counts["failed"] + counts["unverified"]
+    receipt["passed"] = counts["passed"]
+    if plan.location and read_checkpoint(plan.location) != plan.intake:
+        receipt["diagnostic"] = "requirements changed while tests ran; rerun against the current revision"
+    elif suite_failed:
+        receipt["diagnostic"] = "the report contains failed tests or errors"
+    elif (counts["passed"] and receipt["confirmed"] == counts["passed"]
+          and not counts["pending"] and not receipt["test_exit_code"]):
+        receipt["status"] = "passed"
+
+
+def main():
+    args = parse_args()
     receipt = {"status": "incomplete", "test_exit_code": None, "requirements": {}}
     try:
-        mapping_bytes = args.map.read_bytes()
-        mapping = json.loads(mapping_bytes.decode("utf-8-sig"), object_pairs_hook=unique_keys)
-        receipt["mapping_sha256"] = hashlib.sha256(mapping_bytes).hexdigest()
-        if not isinstance(mapping, dict):
-            raise ValueError("expected a JSON acceptance map")
-        approved = None
-        design = None
-        task = args.task
-        if args.handoff:
-            handoff, design, approved = load_handoff(args.handoff, args.handoff_sha256, args.developer)
-            sealed_task = handoff.get("task")
-            if sealed_task and task and task != sealed_task:
-                raise ValueError("task does not match the sealed handoff")
-            task = sealed_task or task
-            receipt["handoff_sha256"] = args.handoff_sha256
-        elif args.design:
-            design = args.design.read_bytes()
-            approved = json.loads(design.decode("utf-8-sig"), object_pairs_hook=unique_keys)
-        if not task and not args.requirement:
-            raise ValueError("provide --task or the known --requirement IDs separately from the test map")
-        location = task_directory(args.project, task) if task else None
-        intake = read_checkpoint(location) if location else None
-        if intake:
-            receipt["task"] = intake["task"]
-            receipt["intake_revision"] = intake["revision"]
-        scope = requirement_scope(intake, set(args.requirement), mapping)
-        approved_cases = None
-        if design is not None:
-            if intake:
-                validate_approved_requirements(approved, intake, scope)
-            approved_cases = expand_approved_cases(mapping, scope, approved)
-            mapping = {
-                identifier: list(dict.fromkeys(selector for tests in cases.values() for selector in tests))
-                for identifier, cases in approved_cases.items()
-            }
-            receipt["design_sha256"] = hashlib.sha256(design).hexdigest()
-        validate_mapping(mapping, scope)
-        receipt["scope"] = list(scope)
-        if not scope:
-            raise ValueError("empty verification scope")
-        approved_tests = approved_test_snapshot(approved) if approved is not None else {}
-        paths = [*args.snapshot, *approved_tests]
-        snapshot = snapshot_paths(args.project, paths) if paths else None
-        check_approved_tests(approved_tests, snapshot)
-        if args.snapshot:
-            receipt["snapshot"] = snapshot
-        receipt["command_sha256"] = hashlib.sha256(json.dumps(command, separators=(",", ":")).encode()).hexdigest()
-        with TemporaryDirectory(prefix="framework-acceptance-") as scratch:
-            report = Path(scratch) / "acceptance.xml"
-            invoked = [argument.replace("{junit}", str(report)) for argument in command]
-            process = subprocess.run(invoked, cwd=args.project, stdout=sys.stderr, check=False)
-            receipt["test_exit_code"] = process.returncode
-            if report.is_file():
-                report_bytes = report.read_bytes()
-                results, suite_failed, receipt["assertion_failures"] = read_results(report_bytes)
-                receipt["junit_sha256"] = hashlib.sha256(report_bytes).hexdigest()
-            else:
-                results, suite_failed = {}, False
-                receipt["diagnostic"] = "test command did not produce a JUnit report"
-        if snapshot is not None:
-            check_snapshot(args.project, snapshot)
-        rows = acceptance_results(mapping, scope, results, approved_cases)
-        receipt["requirements"] = rows
-        counts = {status: sum(row["status"] == status for row in rows.values())
-                  for status in ("passed", "failed", "unverified", "pending", "deferred", "excluded")}
-        receipt["confirmed"] = counts["passed"] + counts["failed"] + counts["unverified"]
-        receipt["passed"] = counts["passed"]
-        if location and read_checkpoint(location) != intake:
-            receipt["diagnostic"] = "requirements changed while tests ran; rerun against the current revision"
-        elif suite_failed:
-            receipt["diagnostic"] = "the report contains failed tests or errors"
-        elif counts["passed"] and receipt["confirmed"] == counts["passed"] and not counts["pending"] and not process.returncode:
-            receipt["status"] = "passed"
-    except (OSError, ValueError, ElementTree.ParseError) as error:
+        plan = prepare_acceptance(args, receipt)
+        results, suite_failed = run_tests(args.project, args.command, receipt)
+        if plan.snapshot is not None:
+            check_snapshot(args.project, plan.snapshot)
+        summarize_acceptance(plan, results, suite_failed, receipt)
+    except (OSError, ValueError, ParseError) as error:
         receipt["diagnostic"] = str(error)
     print(json.dumps(receipt, ensure_ascii=False))
     return 0 if receipt["status"] == "passed" else 1

@@ -464,6 +464,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(code, 2, receipt)
         self.assertIn("Expected a JSON review packet", receipt["diagnostics"][0]["message"])
 
+    def test_combined_check_preserves_missing_case_id_and_design_hash(self):
+        design = "## checkout.submit R001\n```pseudocode\n提交表单。\n```\n"
+        candidate = {
+            "design": design, "evidence": [],
+            "requirements": [{"id": "R001", "source": "保留表单", "text": "保留表单", "status": "confirmed"}],
+            "coverage": {"R001": {"section": "checkout.submit", "tests": ["preserves_form"]}},
+        }
+        result = self.run_script(
+            "review_design_logic.py", "--check-coverage", "--require-behavior", "--require-tests", "-",
+            source=json.dumps(candidate).encode(),
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["design_sha256"], hashlib.sha256(design.encode()).hexdigest())
+        self.assertIn("R001: acceptance case preserves_form", receipt["diagnostics"][0]["message"])
+
     def test_missing_coverage_is_rejected_before_independent_model(self):
         candidate = {
             "design": BEHAVIOR + "\n```text\ntest missing_case:\n```\n", "evidence": [],

@@ -67,6 +67,16 @@ class DesignSyntaxTests(unittest.TestCase):
             ("def f():\n    label x:\n        pass\n    label x:\n        pass", "duplicate label"),
             ("def f():\n    goto x\n    if flag:\n        label x:\n            pass", "different block"),
             (
+                "def f():\n    try:\n        pass\n    except A:\n        goto x\n"
+                "    except B:\n        label x:\n            pass",
+                "different block",
+            ),
+            (
+                "def f(n):\n    match n:\n        case 1:\n            goto x\n"
+                "        case 2:\n            label x:\n                pass",
+                "different block",
+            ),
+            (
                 "def f():\n    with store.transaction():\n        goto x\n    label x:\n        pass",
                 "block boundary",
             ),

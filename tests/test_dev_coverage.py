@@ -38,15 +38,19 @@ class DevCoverageTests(unittest.TestCase):
                     capture_output=True, check=True,
                 )
                 scope += ["--task", task]
-            report = "<testsuite>" + cases + "</testsuite>"
-            command = [sys.executable, "-c",
-                       "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]); sys.exit(int(sys.argv[3]))",
-                       "{junit}", report, str(exit_code)]
+            report = f"<testsuite>{cases}</testsuite>" if cases is not None else ""
+            runner = (
+                "import pathlib, sys\n"
+                "if sys.argv[2]: pathlib.Path(sys.argv[1]).write_text(sys.argv[2])\n"
+                "sys.exit(int(sys.argv[3]))"
+            )
+            command = [sys.executable, "-c", runner, "{junit}", report, str(exit_code)]
             result = subprocess.run(
                 [sys.executable, "-B", str(SCRIPTS / "verify_dev_coverage.py"),
                  "--project", directory, "--map", str(path), *scope, "--", *command],
                 env=env, capture_output=True,
             )
+            self.assertTrue(result.stdout, result.stderr.decode(errors="replace"))
             return result.returncode, json.loads(result.stdout)
 
     def test_requires_execution_of_every_acceptance_case(self):
@@ -75,6 +79,38 @@ class DevCoverageTests(unittest.TestCase):
         code, receipt = self.run_acceptance(cases, {"R1": ["Orders#Disabled"]}, "R1")
         self.assertEqual(code, 1)
         self.assertEqual(receipt["requirements"]["R1"]["tests"], {"Orders#Disabled": "skipped"})
+
+    def test_missing_and_malformed_reports_keep_different_partial_receipts(self):
+        for cases, diagnostic in ((None, "did not produce"), ("<testcase>", "mismatched tag")):
+            with self.subTest(cases=cases):
+                code, receipt = self.run_acceptance(cases, {"R1": ["ok"]}, "R1", exit_code=3)
+                self.assertEqual(code, 1)
+                self.assertEqual(receipt["test_exit_code"], 3)
+                self.assertIn(diagnostic, receipt["diagnostic"])
+                self.assertNotIn("junit_sha256", receipt)
+                self.assertNotIn("assertion_failures", receipt)
+                if cases is None:
+                    self.assertEqual(receipt["requirements"]["R1"]["tests"], {"ok": "missing"})
+                else:
+                    self.assertEqual(receipt["requirements"], {})
+                    self.assertNotIn("confirmed", receipt)
+
+    def test_duplicate_or_errored_assertions_cannot_witness_a_repair(self):
+        cases = (
+            '<testsuite xmlns="urn:junit"><testcase name="duplicate"><failure/></testcase>'
+            '<testcase name="duplicate"/><testcase name="both"><failure/><error/></testcase></testsuite>'
+        )
+        code, receipt = self.run_acceptance(cases, {"R1": ["duplicate", "both"]}, "R1")
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["assertion_failures"], [])
+        self.assertEqual(receipt["requirements"]["R1"]["tests"], {"duplicate": "ambiguous", "both": "failed"})
+
+    def test_suite_error_blocks_passing_case(self):
+        cases = '<testsuite errors="1"><testcase name="ok"/></testsuite>'
+        code, receipt = self.run_acceptance(cases, {"R1": ["ok"]}, "R1")
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["passed"], 1)
+        self.assertIn("failed tests or errors", receipt["diagnostic"])
 
     def test_explicit_junit_states_require_a_pass_and_bind_raw_report(self):
         cases = (
@@ -314,6 +350,28 @@ class DevCoverageTests(unittest.TestCase):
             receipt = json.loads(judged.stdout)
             self.assertIn("acceptance evidence is stale for: app.py", receipt["diagnostics"])
             self.assertEqual(receipt["reviews"], {})
+
+    def test_two_passes_from_the_same_session_cannot_approve_delivery(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import review_dev_change
+        packet = {
+            "diff": "", "requirements": [{"id": "R1", "source": "保留输入", "text": "保留输入"}],
+            "evidence": [{"source": "manual", "text": "提交失败后仍可见原始输入"}],
+            "acceptance": {"status": "passed", "requirements": {
+                "R1": {"status": "passed", "evidence": "输入保持不变"},
+            }},
+        }
+        output = io.StringIO()
+        verdict = {"verdict": "pass", "review_thread": "same-session", "diagnostics": []}
+        with (patch.object(review_dev_change, "run_reviewer", return_value=verdict) as reviewers,
+              patch.object(sys, "argv", ["review_dev_change.py", "-"]),
+              patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(packet).encode()))),
+              redirect_stdout(output)):
+            self.assertEqual(review_dev_change.main(), 2)
+        self.assertEqual(reviewers.call_count, 2)
+        receipt = json.loads(output.getvalue())
+        self.assertEqual(receipt["verdict"], "blocked")
+        self.assertIn("different session IDs", receipt["diagnostics"][0])
 
     def test_git_review_uses_snapshot_changes_for_both_reviewers(self):
         with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):

@@ -2,11 +2,12 @@
 """Check that the same acceptance assertion failed before a repair and passed afterward."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
 import sys
+
+from review_io import digest
 
 
 def read_receipt(path):
@@ -17,7 +18,7 @@ def read_receipt(path):
     for key in ("junit_sha256", "command_sha256", "mapping_sha256"):
         if not isinstance(receipt.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", receipt[key]):
             raise ValueError(f"record a fresh acceptance receipt with {key}: {path}")
-    return receipt, hashlib.sha256(raw).hexdigest()
+    return receipt, digest(raw)
 
 
 def verify(before, after, test_files, witnesses):

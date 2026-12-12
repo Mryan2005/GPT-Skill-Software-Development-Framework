@@ -6,13 +6,12 @@ import json
 from pathlib import Path
 import sys
 
-from design_intake import read_checkpoint, task_directory
-from verify_design_receipts import (
-    approved_test_snapshot, digest, validate_checkpoint, verify_artifact_receipts, verify_design_evidence,
-)
-
-
-DETAIL_CHECKS = {"format": "markdown", "dialect": None, "require_tests": True, "require_behavior": True}
+from design_intake import read_checkpoint, task_directory, validate_checkpoint
+from design_receipts import verify_design_evidence
+from dev_handoff import handoff_task, load_handoff
+from dev_snapshot import approved_test_snapshot
+from review_io import digest
+from syntax_options import DETAIL_CHECKS
 
 
 def read_json(path):
@@ -46,35 +45,17 @@ def seal(args):
     return handoff
 
 
-def load_handoff(path, expected, developer):
-    handoff_raw = path.read_bytes()
-    handoff = json.loads(handoff_raw.decode("utf-8-sig"))
-    if digest(handoff_raw) != expected:
-        raise ValueError("handoff does not match the coordinator's fingerprint")
-    if not developer.strip() or developer == handoff["designer"]:
-        raise ValueError("development needs a different agent session from design")
-    raw = handoff["reviewed_packet"].encode("utf-8")
-    packet = json.loads(raw.decode("utf-8-sig"))
-    if digest(raw) != handoff["packet_sha256"] or digest(packet["design"].encode("utf-8")) != handoff["design_sha256"]:
-        raise ValueError("reviewed design does not match the handoff")
-    verify_artifact_receipts(packet, handoff.get("artifact_receipts"), author=handoff["designer"])
-    return handoff, raw, packet
-
-
 def verify(args):
     handoff, _, packet = load_handoff(args.handoff, args.expected, args.developer)
     approved_test_snapshot(packet)
-    task = handoff.get("task")
-    if task and args.task and args.task != task:
-        raise ValueError("task does not match the sealed handoff")
-    task = task or args.task
+    task = handoff_task(handoff, args.task)
     if task:
         if args.project is None:
             raise ValueError("provide --project for the sealed handoff's intake task")
         checkpoint = read_checkpoint(task_directory(args.project, task))
         validate_checkpoint(packet, checkpoint, complete=True)
     return {"designer": handoff["designer"], "developer": args.developer,
-                    "design_sha256": handoff["design_sha256"], "verdict": "ready"}
+            "design_sha256": handoff["design_sha256"], "verdict": "ready"}
 
 
 def main():

@@ -1,26 +1,30 @@
 from contextlib import redirect_stdout
 import hashlib
-import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "plugins/software-development-framework/skills/software-development-framework/scripts/review_design_syntax.py"
-SPEC = importlib.util.spec_from_file_location("review_design_syntax", SCRIPT)
-reviewer = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(reviewer)
+SCRIPTS = (Path(__file__).resolve().parents[1]
+           / "plugins/software-development-framework/skills/software-development-framework/scripts")
+with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+    import review_design_syntax as reviewer
+    import review_session
+    from review_design_logic import PROFILE as LOGIC_PROFILE
+    from review_dev_change import ROLES
 
 
 class ReviewSyntaxTests(unittest.TestCase):
     def test_reviewer_uses_fresh_home_and_only_candidate_context(self):
         packet = {"format": "pseudocode", "content": "return x", "syntax_checker": {"passed": False}}
         launched_homes = []
+        profiles = [reviewer.PROFILE, LOGIC_PROFILE, *ROLES.values()]
 
         def fake_codex(command, **kwargs):
             home = Path(kwargs["env"]["CODEX_HOME"])
@@ -28,6 +32,9 @@ class ReviewSyntaxTests(unittest.TestCase):
             self.assertEqual(set(p.name for p in home.iterdir()), {"auth.json", "config.toml"})
             self.assertEqual((home / "auth.json").stat().st_mode & 0o777, 0o600)
             profile = (home / "config.toml").read_text()
+            instructions = profiles[len(launched_homes) - 1].read_text().strip()
+            self.assertTrue(profile.startswith(instructions))
+            self.assertEqual(profile.count("developer_instructions ="), 1)
             for setting in ("shell_tool = false", "use_memories = false",
                             "generate_memories = false", 'persistence = "none"'):
                 self.assertIn(setting, profile)
@@ -59,14 +66,26 @@ class ReviewSyntaxTests(unittest.TestCase):
                 "CODEX_HOME": str(origin),
                 "CODEX_THREAD_ID": "author-thread",
                 "AUTHOR_MEMORY": "private",
-            }), patch.object(reviewer.shutil, "which", return_value="/local/codex"), patch.object(
-                reviewer.subprocess, "run", side_effect=fake_codex
+            }), patch.object(review_session.shutil, "which", return_value="/local/codex"), patch.object(
+                review_session.subprocess, "run", side_effect=fake_codex
             ):
-                first_id, _ = reviewer.run_reviewer(packet)
-                second_id, _ = reviewer.run_reviewer(packet)
-        self.assertNotEqual(first_id, second_id)
-        self.assertNotEqual(*launched_homes)
+                receipts = [review_session.run_reviewer(packet, profile=profile) for profile in profiles]
+        self.assertEqual(len({result["review_thread"] for result in receipts}), len(profiles))
+        self.assertEqual(len(set(launched_homes)), len(profiles))
         self.assertTrue(all(not home.exists() for home in launched_homes))
+
+    def test_reviewer_rejects_extra_threads_tools_and_malformed_events(self):
+        start = {"type": "thread.started", "thread_id": "review"}
+        begin = {"type": "turn.started"}
+        end = {"type": "turn.completed"}
+        for invalid in (
+            start, begin, {"type": None},
+            {"type": "item.completed", "item": {"type": "command_execution"}},
+        ):
+            with self.subTest(invalid=invalid):
+                output = "\n".join(map(json.dumps, [start, begin, invalid, end]))
+                with self.assertRaises(ValueError):
+                    review_session.review_thread(output.encode())
 
     def test_reviewer_cannot_override_parser_failure(self):
         source = b"def broken()\n    return 1\n"
@@ -74,9 +93,10 @@ class ReviewSyntaxTests(unittest.TestCase):
         with patch.object(reviewer.sys, "argv", ["review_design_syntax.py", "--format", "pseudocode", "-"]), patch.object(
             reviewer.sys, "stdin", io.TextIOWrapper(io.BytesIO(source))
         ), patch.object(
-            reviewer, "run_reviewer", return_value=("independent-thread", {"verdict": "pass", "diagnostics": []})
-        ), redirect_stdout(output):
+            reviewer, "run_reviewer"
+        ) as model, redirect_stdout(output):
             self.assertEqual(reviewer.main(), 1)
+            model.assert_not_called()
         receipt = json.loads(output.getvalue())
         self.assertEqual(receipt["verdict"], "fail")
         self.assertEqual(receipt["sha256"], hashlib.sha256(source).hexdigest())
