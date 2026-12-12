@@ -74,6 +74,27 @@ def column_names(names):
     return re.sub(r"\s*[,、，]\s*", ", ", names)
 
 
+def foreign_key_sql(match, dialect):
+    if dialect == "sqlite":
+        raise syntax_error("SQLite foreign keys must be declared in CREATE TABLE")
+    table, columns, parent, parent_columns, actions = match.groups()
+    sql = (
+        f"ALTER TABLE {table} ADD FOREIGN KEY ({column_names(columns)}) "
+        f"REFERENCES {parent} ({column_names(parent_columns)})"
+    )
+    actions = actions or ""
+    seen = set()
+    while actions:
+        action = ACTION.match(actions)
+        if not action or action[1] in seen:
+            raise syntax_error("expected one action per 删除时 or 更新时 clause")
+        event, behavior = action.groups()
+        seen.add(event)
+        sql += f" ON {'DELETE' if event == '删除时' else 'UPDATE'} {ACTIONS[behavior]}"
+        actions = actions[action.end():]
+    return sql
+
+
 def translate_statement(line, dialect):
     if line.startswith("从 "):
         match = re.fullmatch(rf"从\s+({TABLE})\s+查询\s+(.+)", line)
@@ -109,24 +130,7 @@ def translate_statement(line, dialect):
             line,
         )
         if match:
-            if dialect == "sqlite":
-                raise syntax_error("SQLite foreign keys must be declared in CREATE TABLE")
-            table, columns, parent, parent_columns, actions = match.groups()
-            sql = (
-                f"ALTER TABLE {table} ADD FOREIGN KEY ({column_names(columns)}) "
-                f"REFERENCES {parent} ({column_names(parent_columns)})"
-            )
-            actions = actions or ""
-            seen = set()
-            while actions:
-                action = ACTION.match(actions)
-                if not action or action[1] in seen:
-                    raise syntax_error("expected one action per 删除时 or 更新时 clause")
-                event, behavior = action.groups()
-                seen.add(event)
-                sql += f" ON {'DELETE' if event == '删除时' else 'UPDATE'} {ACTIONS[behavior]}"
-                actions = actions[action.end():]
-            return sql
+            return foreign_key_sql(match, dialect)
     raise syntax_error("expected a SQL-like 查询、插入、更新、删除、建表 or 添加外键 statement")
 
 

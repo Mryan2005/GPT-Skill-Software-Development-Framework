@@ -2,35 +2,14 @@
 """Require passing receipts for the current design, review evidence and candidate bytes."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import sys
 
-from design_intake import read_checkpoint, task_directory
-from review_design_syntax import FORMATS
-
-
-def digest(content):
-    return hashlib.sha256(content).hexdigest()
-
-
-def matches(receipt, expected):
-    return (
-        isinstance(receipt, dict) and receipt.get("verdict") == "pass"
-        and isinstance(receipt.get("review_thread"), str) and bool(receipt["review_thread"])
-        and receipt.get("sha256") == expected
-    )
-
-
-def validate_checkpoint(packet, checkpoint, complete):
-    current = {item["id"]: item for item in checkpoint["items"]}
-    reviewed = {item["id"]: item for item in packet["requirements"]}
-    for identifier, item in reviewed.items():
-        if current.get(identifier) != item:
-            raise ValueError(f"{identifier}: reviewed requirement differs from the current checkpoint")
-    if complete and (missing := current.keys() - reviewed.keys()):
-        raise ValueError("missing checkpoint requirements: " + ", ".join(sorted(missing)))
+from design_intake import read_checkpoint, task_directory, validate_checkpoint
+from design_receipts import verify_design_evidence
+from review_io import read_source
+from syntax_options import add_syntax_options, syntax_checks
 
 
 def main():
@@ -40,41 +19,33 @@ def main():
     cli.add_argument("syntax_receipt", type=Path)
     cli.add_argument("file", help="exact candidate or - for standard input")
     cli.add_argument("--artifact", help="key in the reviewed packet's artifacts for a separate skeleton")
+    cli.add_argument("--artifact-receipts", type=Path, help="JSON map from external skeleton IDs to their syntax receipts")
     cli.add_argument("--project", type=Path, help="project root for the current intake checkpoint")
     cli.add_argument("--task", help="intake task UUID")
-    cli.add_argument("--format", choices=FORMATS, default="markdown")
-    cli.add_argument("--dialect")
-    cli.add_argument("--require-tests", action="store_true")
-    cli.add_argument("--require-behavior", action="store_true")
+    add_syntax_options(cli, allow_native=True)
     cli.add_argument("--scope", choices=("section", "complete"), default="complete")
     args = cli.parse_args()
     if (args.project is None) != (args.task is None):
         cli.error("--project and --task must be supplied together")
     if args.scope == "section" and args.task is None:
         cli.error("section verification needs --project and --task")
+    if args.artifact and args.artifact_receipts:
+        cli.error("--artifact checks one skeleton using the positional syntax receipt")
+    if args.format == "native" and not args.artifact:
+        cli.error("--format native requires --artifact")
+    expected_checks = syntax_checks(cli, args)
     try:
         raw = args.packet.read_bytes()
         packet = json.loads(raw.decode("utf-8-sig"))
         logic = json.loads(args.logic_receipt.read_bytes())
         syntax = json.loads(args.syntax_receipt.read_bytes())
+        artifact_receipts = json.loads(args.artifact_receipts.read_bytes()) if args.artifact_receipts else None
         if args.task is not None:
             checkpoint = read_checkpoint(task_directory(args.project, args.task))
             validate_checkpoint(packet, checkpoint, args.scope == "complete")
-        source = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
-        design = packet["design"].encode("utf-8")
-        if not matches(logic, digest(raw)) or logic.get("design_sha256") != digest(design):
-            raise ValueError("logic review does not pass for the current design and evidence")
-        candidate = packet["artifacts"][args.artifact].encode("utf-8") if args.artifact else design
-        expected_checks = {
-            "format": args.format,
-            "dialect": args.dialect.lower() if args.dialect else None,
-            "require_tests": args.require_tests,
-            "require_behavior": args.require_behavior,
-        }
-        if source != candidate or not matches(syntax, digest(source)):
-            raise ValueError("syntax review does not pass for the candidate in this logic review")
-        if syntax.get("checks") != expected_checks:
-            raise ValueError("syntax receipt does not cover the required format, dialect and checks")
+        source = read_source(args.file)
+        verify_design_evidence(raw, packet, logic, syntax, source, expected_checks, artifact=args.artifact,
+                               artifact_receipts=artifact_receipts)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(str(error), file=sys.stderr)
         return 1

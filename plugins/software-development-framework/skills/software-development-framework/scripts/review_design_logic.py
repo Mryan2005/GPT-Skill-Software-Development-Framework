@@ -2,48 +2,26 @@
 """Review confirmed requirements, behavior and acceptance in an independent session."""
 
 import argparse
-import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
 
-from check_design_syntax import markdown_parts, validate_pseudocode
-from review_design_syntax import run_reviewer, validated_verdict
+from design_intake import STATUSES
+from design_markdown import design_index, design_parts, validate_markdown
+from dev_snapshot import approved_test_snapshot
+from review_io import digest, emit_verdict, has_text_fields, nonempty, read_source
+from review_session import AGENTS, run_reviewer
 
 
-PROFILE = Path(__file__).resolve().parents[1] / "agents" / "logic-compliance-reviewer.toml"
-HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+)$")
-
-
-def nonempty(value):
-    return isinstance(value, str) and bool(value.strip())
+PROFILE = AGENTS / "logic-compliance-reviewer.toml"
 
 
 def contains_identifier(text, identifier):
     return re.search(rf"(?<![\w.-]){re.escape(identifier)}(?![\w.-])", text) is not None
 
 
-def design_index(design):
-    sections = []
-    tests = set()
-    for start, info, content in markdown_parts(design):
-        if info is None:
-            if heading := HEADING.match(content):
-                sections.append((heading[1], [content]))
-            elif sections:
-                sections[-1][1].append(content)
-        elif info and info[0].lower() == "pseudocode":
-            try:
-                cases, _ = validate_pseudocode(content)
-            except SyntaxError as error:
-                raise SyntaxError(error.msg, ("", start + (error.lineno or 1), 1, "")) from error
-            tests.update(cases)
-    return sections, tests
-
-
-def validate_candidate(candidate):
+def validate_candidate(candidate, *, require_tests=False, require_behavior=False):
     if not isinstance(candidate, dict) or not nonempty(candidate.get("design")):
         raise ValueError("provide a nonempty design string")
     requirements = candidate.get("requirements")
@@ -52,7 +30,7 @@ def validate_candidate(candidate):
     if not isinstance(requirements, list) or not requirements or not isinstance(coverage, dict):
         raise ValueError("provide requirements and the coverage map")
     if not isinstance(evidence, list) or any(
-        not isinstance(entry, dict) or not all(nonempty(entry.get(key)) for key in ("source", "text"))
+        not has_text_fields(entry, "source", "text")
         for entry in evidence
     ):
         raise ValueError("evidence must list source and text for each excerpt")
@@ -62,21 +40,29 @@ def validate_candidate(candidate):
         not nonempty(key) or not nonempty(content) for key, content in artifacts.items()
     ):
         raise ValueError("artifacts must map skeleton identifiers to their exact text")
+    approved_test_snapshot(candidate)
 
-    design = candidate["design"]
-    sections, known_tests = design_index(design)
+    # Report missing links with their requirement IDs before general syntax errors.
+    parts = list(design_parts(candidate["design"]))
+    errors = coverage_errors(candidate, parts, require_tests)
+    if require_behavior and not errors:
+        validate_markdown(parts, require_tests=require_tests, require_behavior=True)
+    return errors
+
+
+def coverage_errors(candidate, parts, require_tests):
+    sections, known_tests = design_index(parts)
+    coverage = candidate["coverage"]
     seen = set()
     errors = []
-    for requirement in requirements:
-        if not isinstance(requirement, dict) or not all(
-            nonempty(requirement.get(key)) for key in ("id", "source", "text", "status")
-        ):
+    for requirement in candidate["requirements"]:
+        if not has_text_fields(requirement, "id", "source", "text", "status"):
             raise ValueError("requirements need id, source, text and status")
         identifier, status = requirement["id"], requirement["status"]
         if identifier in seen:
             raise ValueError(f"duplicate requirement {identifier}")
         seen.add(identifier)
-        if status not in {"confirmed", "pending", "excluded", "deferred"}:
+        if status not in STATUSES:
             raise ValueError(f"invalid status for {identifier}")
         if status == "pending":
             errors.append(f"{identifier}: unresolved requirement affecting this review")
@@ -99,7 +85,9 @@ def validate_candidate(candidate):
             for case in cases:
                 if case not in known_tests:
                     errors.append(f"{identifier}: acceptance case {case} is missing from the candidate")
-        elif not nonempty(links.get("verification")) or links["verification"] not in design:
+        elif require_tests:
+            errors.append(f"{identifier}: detailed design requires an acceptance case")
+        elif not nonempty(links.get("verification")) or links["verification"] not in candidate["design"]:
             errors.append(f"{identifier}: missing acceptance case or explicit review criterion")
     for identifier in coverage.keys() - seen:
         errors.append(f"{identifier}: coverage refers to an unknown requirement")
@@ -108,29 +96,41 @@ def validate_candidate(candidate):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("file", help="JSON review packet or - for standard input")
+    cli.add_argument("--check-coverage", action="store_true", help="check requirement links without starting the reviewer")
+    cli.add_argument("--require-tests", action="store_true", help="require a pseudocode case for every confirmed requirement")
+    cli.add_argument("--require-behavior", action="store_true", help="also run the full Markdown syntax check on the detailed design")
+    cli.add_argument("file", help="JSON packet with design, requirements, coverage and evidence, or - for standard input")
     args = cli.parse_args()
-    receipt = {"verdict": "blocked", "sha256": None, "design_sha256": None, "review_thread": None, "diagnostics": []}
+    if args.require_behavior and not args.check_coverage:
+        cli.error("--require-behavior applies to the combined static check with --check-coverage")
+    receipt = {
+        "require_tests": args.require_tests, "verdict": "blocked", "sha256": None,
+        "design_sha256": None, "review_thread": None, "diagnostics": [],
+    }
     try:
-        raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
-        receipt["sha256"] = hashlib.sha256(raw).hexdigest()
+        raw = read_source(args.file)
+        receipt["sha256"] = digest(raw)
         candidate = json.loads(raw.decode("utf-8-sig"))
-        errors = validate_candidate(candidate)
-        receipt["design_sha256"] = hashlib.sha256(candidate["design"].encode("utf-8")).hexdigest()
+        errors = validate_candidate(candidate, require_tests=args.require_tests, require_behavior=args.require_behavior)
+        receipt["design_sha256"] = digest(candidate["design"].encode("utf-8"))
         if errors:
             receipt["verdict"] = "fail"
             receipt["diagnostics"] = [{"line": 0, "message": error} for error in errors]
+        elif args.check_coverage:
+            receipt["verdict"] = "coverage-only"
         else:
-            receipt["review_thread"], result = run_reviewer(candidate, profile=PROFILE)
-            receipt["verdict"] = validated_verdict(result)
-            receipt["diagnostics"] = result["diagnostics"]
+            receipt.update(run_reviewer(candidate, profile=PROFILE))
     except SyntaxError as error:
         receipt["verdict"] = "fail"
         receipt["diagnostics"] = [{"line": error.lineno or 0, "message": error.msg}]
+    except json.JSONDecodeError as error:
+        receipt["diagnostics"] = [{"line": error.lineno, "message": (
+            "Expected a JSON review packet with design, requirements, coverage and evidence. "
+            "For raw Markdown use check_design_syntax.py. " + error.msg
+        )}]
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         receipt["diagnostics"] = [{"line": 0, "message": str(error)}]
-    print(json.dumps(receipt, ensure_ascii=False))
-    return {"pass": 0, "fail": 1, "blocked": 2}[receipt["verdict"]]
+    return emit_verdict(receipt)
 
 
 if __name__ == "__main__":
